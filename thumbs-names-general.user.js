@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.26
+// @version      3.2.27
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -42,7 +42,7 @@
       while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
     (async () => {
       let stored = null;
-      try { stored = (typeof GM_getValue === 'function') ? GM_getValue('fcf_frame', null) : null; } catch (e) {}
+      try { stored = (window.__rtGM && window.__rtGM.get) ? window.__rtGM.get('fcf_frame', null) : (typeof GM_getValue === 'function' ? GM_getValue('fcf_frame', null) : null); } catch (e) {}
       if (!stored) return;
       const b64 = typeof stored === 'string' ? stored : stored.data;
       const type = (typeof stored === 'object' && stored.type) || 'image/jpeg';
@@ -72,7 +72,7 @@
         inp.dispatchEvent(new Event('change', { bubbles: true }));
         await sleep(1200);
         if (done() || await clickSearch()) {
-          try { GM_deleteValue('fcf_frame'); } catch (e) {}
+          try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
           return status('تم — بيبحث بالصورة');
         }
       }
@@ -85,7 +85,7 @@
       } catch (e) {}
       await sleep(2000);
       if (done() || await clickSearch()) {
-        try { GM_deleteValue('fcf_frame'); } catch (e) {}
+        try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
         return status('تم — بيبحث بالصورة');
       }
       // 3) Drag & drop on the upload box
@@ -96,7 +96,7 @@
       } catch (e) {}
       await sleep(2000);
       if (done() || await clickSearch()) {
-        try { GM_deleteValue('fcf_frame'); } catch (e) {}
+        try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
         return status('تم — بيبحث بالصورة');
       }
       status('مقدرتش أرفع تلقائي — الصق الصورة يدويًا (Ctrl+V)');
@@ -1573,7 +1573,7 @@
         let copied=false;
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);copied=true;}catch(e){}
         let stored=false;
-        try{if(typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){GM_setValue('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
+        try{if((window.__rtGM&&window.__rtGM.set)||typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){(window.__rtGM&&window.__rtGM.set?window.__rtGM.set:GM_setValue)('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
         window.open('https://camgirlfinder.net/search','_blank');
         toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة'));
       }catch(e){toast('مقدرتش ألقط الفريم — شغّل الفيديو وجرّب تاني');}
