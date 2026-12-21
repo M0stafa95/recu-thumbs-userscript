@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.47
+// @version      3.2.48
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -308,14 +308,14 @@
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
-        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
+        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;btn.style.display='none';
         if(panel)panel.remove();
         panel=document.createElement('div');
         panel.style.cssText='position:fixed;inset:8px;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:2px solid #ffb300;border-radius:14px;padding:18px;box-sizing:border-box;color:#eee;font:16px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
         const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.cssText='color:#ffb300;font-size:24px';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:#222;border:1px solid #555;border-radius:8px;color:#eee;cursor:pointer;font-size:24px;padding:4px 14px';
-        close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
+        close.onclick=()=>{panel.remove();panel=null;btn.style.display='';};head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
         document.body.appendChild(panel);
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0;
