@@ -1,21 +1,108 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.25
+// @version      3.2.26
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
 // @match        *://recutrans.me/*
 // @match        *://*.recutrans.me/*
+// @match        *://camgirlfinder.net/*
+// @match        *://*.camgirlfinder.net/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @connect      *
 // ==/UserScript==
 
 (function () {
   'use strict';
-  if (!/(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname)) return;
+  const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
+  if (!IS_CAMGIRL && !/(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname)) return;
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
+
+  // CamGirlFinder: receive the frame captured on recutrans (stored via
+  // GM_setValue by the Camera button), upload it and search automatically.
+  if (IS_CAMGIRL) {
+    const status = m => {
+      const show = () => {
+        let t = document.getElementById('fcf-auto-status');
+        if (!t) { t = document.createElement('div'); t.id = 'fcf-auto-status';
+          t.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:2147483647;background:#111;color:#22c55e;padding:8px 16px;border-radius:6px;font:13px system-ui;border:1px solid #22c55e';
+          (document.body || document.documentElement).appendChild(t); }
+        t.textContent = m; clearTimeout(t._h); t._h = setTimeout(() => t.remove(), 6000);
+      };
+      if (document.body) show(); else document.addEventListener('DOMContentLoaded', show, { once: true });
+    };
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const waitFor = async (fn, ms) => { const t0 = Date.now();
+      while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
+    (async () => {
+      let stored = null;
+      try { stored = (typeof GM_getValue === 'function') ? GM_getValue('fcf_frame', null) : null; } catch (e) {}
+      if (!stored) return;
+      const b64 = typeof stored === 'string' ? stored : stored.data;
+      const type = (typeof stored === 'object' && stored.type) || 'image/jpeg';
+      if (!b64) return;
+      let file;
+      try {
+        const bin = atob(b64), arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        if (arr.length < 500) return status('الصورة فاضية');
+        file = new File([arr], 'frame.jpg', { type, lastModified: Date.now() });
+      } catch (e) { return status('بيانات الصورة بايظة'); }
+      status('بيرفع الصورة وبيبحث...');
+      const mk = () => { const dt = new DataTransfer(); dt.items.add(file); return dt; };
+      const startPath = location.pathname;
+      const done = () => location.pathname !== startPath || /Result for Job/i.test((document.body || {}).innerText || '');
+      const clickSearch = async () => {
+        const btn = await waitFor(() => [...document.querySelectorAll('button,input[type=submit]')]
+          .find(b => /^search$/i.test((b.textContent || b.value || '').trim()) && !b.disabled), 6000);
+        if (btn && !done()) { btn.click(); return true; }
+        return false;
+      };
+      // 1) File input (primary)
+      const inp = await waitFor(() => document.querySelector('input[type=file]'));
+      if (inp) {
+        try { inp.files = mk().files; } catch (e) {}
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(1200);
+        if (done() || await clickSearch()) {
+          try { GM_deleteValue('fcf_frame'); } catch (e) {}
+          return status('تم — بيبحث بالصورة');
+        }
+      }
+      // 2) Paste event (site supports copy & paste)
+      try {
+        const ev = new ClipboardEvent('paste', { clipboardData: mk(), bubbles: true, cancelable: true });
+        document.dispatchEvent(ev);
+        if (!ev.defaultPrevented && document.body)
+          document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: mk(), bubbles: true, cancelable: true }));
+      } catch (e) {}
+      await sleep(2000);
+      if (done() || await clickSearch()) {
+        try { GM_deleteValue('fcf_frame'); } catch (e) {}
+        return status('تم — بيبحث بالصورة');
+      }
+      // 3) Drag & drop on the upload box
+      try {
+        const target = (inp && inp.closest('div,label,form')) || document.body;
+        for (const t of ['dragenter', 'dragover', 'drop'])
+          target.dispatchEvent(new DragEvent(t, { dataTransfer: mk(), bubbles: true, cancelable: true }));
+      } catch (e) {}
+      await sleep(2000);
+      if (done() || await clickSearch()) {
+        try { GM_deleteValue('fcf_frame'); } catch (e) {}
+        return status('تم — بيبحث بالصورة');
+      }
+      status('مقدرتش أرفع تلقائي — الصق الصورة يدويًا (Ctrl+V)');
+    })();
+    return;
+  }
 
   // Opening a performer profile goes straight to Liked recordings:
   // /performer/<name> -> /performer/<name>/likes
@@ -1485,9 +1572,10 @@
         if(!blob||blob.size<500)return toast('مقدرتش ألقط — قرّب المربع على الصورة وجرّب تاني');
         let copied=false;
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);copied=true;}catch(e){}
-        try{if(typeof GM_setValue==='function'){const fr=new FileReader();fr.onload=()=>{try{GM_setValue('fcf_frame',String(fr.result).split(',')[1]);}catch(e){}};fr.readAsDataURL(blob);}}catch(e){}
+        let stored=false;
+        try{if(typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){GM_setValue('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
         window.open('https://camgirlfinder.net/search','_blank');
-        toast(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة');
+        toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة'));
       }catch(e){toast('مقدرتش ألقط الفريم — شغّل الفيديو وجرّب تاني');}
     }
     function makeBtn(cls,text,bg,title,action){
