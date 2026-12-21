@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.23
+// @version      3.2.24
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -1403,25 +1403,76 @@
     const videoEl=()=>{let best=null,area=0;document.querySelectorAll('video').forEach(v=>{const r=v.getBoundingClientRect();if(r.width>200&&r.height>100&&r.width*r.height>area){best=v;area=r.width*r.height;}});return best;};
     const anchorEl=()=>videoEl()||(()=>{let best=null,bw=400;document.querySelectorAll('img').forEach(img=>{const r=img.getBoundingClientRect();if(r.width>bw&&r.height>200){best=img;bw=r.width;}});return best;})();
     function selectRegion(){return new Promise(resolve=>{const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(0,0,0,.2);pointer-events:auto';const sel=document.createElement('div');sel.style.cssText='position:fixed;border:2px solid #22c55e;display:none;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.45)';const tip=document.createElement('div');tip.textContent='ارسم مربع حوالين الوش — Esc للإلغاء';tip.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#22c55e;border:1px solid #22c55e;padding:6px 14px;border-radius:6px;font:13px system-ui;pointer-events:none';ov.append(sel,tip);document.body.appendChild(ov);let sx=0,sy=0,drag=false;const kill=r=>{ov.remove();document.removeEventListener('keydown',esc,true);resolve(r);};const esc=e=>{if(e.key==='Escape'){e.stopPropagation();kill(null);}};document.addEventListener('keydown',esc,true);ov.addEventListener('pointerdown',e=>{drag=true;sx=e.clientX;sy=e.clientY;tip.remove();sel.style.display='block';e.preventDefault();e.stopPropagation();},true);ov.addEventListener('pointermove',e=>{if(!drag)return;sel.style.left=Math.min(sx,e.clientX)+'px';sel.style.top=Math.min(sy,e.clientY)+'px';sel.style.width=Math.abs(e.clientX-sx)+'px';sel.style.height=Math.abs(e.clientY-sy)+'px';},true);ov.addEventListener('pointerup',e=>{drag=false;const R={L:Math.min(sx,e.clientX),T:Math.min(sy,e.clientY),R:Math.max(sx,e.clientX),B:Math.max(sy,e.clientY)};kill(R.R-R.L<20||R.B-R.T<20?null:R);},true);});}
-    const canvasBlob=c=>new Promise(res=>{try{c.toBlob(b=>res(b),'image/jpeg',0.92);}catch(e){res(null);}});
+    const canvasBlob=(c,type)=>new Promise(res=>{try{c.toBlob(b=>res(b),type||'image/jpeg',0.92);}catch(e){res(null);}});
+    const gmBlob=url=>new Promise(res=>{
+      const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:null;
+      if(!req)return res(null);
+      try{req({method:'GET',url,responseType:'blob',timeout:15000,headers:{Accept:'image/*'},onload:r=>res(r&&r.response&&r.response.size>500?r.response:null),onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
+    });
+    const fetchBlob=async url=>{
+      if(!url)return null;
+      try{const r=await fetch(url,{credentials:'include'});if(r.ok){const b=await r.blob();if(b.size>500)return b;}}catch(e){}
+      return gmBlob(url);
+    };
+    const bitmapOf=async blob=>{try{return await createImageBitmap(blob);}catch(e){
+      return new Promise(res=>{const img=new Image();const u=URL.createObjectURL(blob);img.onload=()=>res(img);img.onerror=()=>res(null);img.src=u;});
+    }};
+    async function cropBitmap(bmp,R,rect,fit){
+      const bw=bmp.width||bmp.naturalWidth,bh=bmp.height||bmp.naturalHeight;
+      if(!bw||!bh)return null;
+      let cw=rect.width,ch=rect.height,cx=rect.left,cy=rect.top;
+      if(fit==='cover'||fit==='contain'){const sc=fit==='cover'?Math.max(rect.width/bw,rect.height/bh):Math.min(rect.width/bw,rect.height/bh);cw=bw*sc;ch=bh*sc;cx=rect.left+(rect.width-cw)/2;cy=rect.top+(rect.height-ch)/2;}
+      const x1=Math.max(R.L,cx),y1=Math.max(R.T,cy),x2=Math.min(R.R,cx+cw),y2=Math.min(R.B,cy+ch);
+      if(x2-x1<15||y2-y1<15)return null;
+      const kx=bw/cw,ky=bh/ch,c=document.createElement('canvas');
+      c.width=Math.max(20,Math.round((x2-x1)*kx));c.height=Math.max(20,Math.round((y2-y1)*ky));
+      try{c.getContext('2d').drawImage(bmp,(x1-cx)*kx,(y1-cy)*ky,(x2-x1)*kx,(y2-y1)*ky,0,0,c.width,c.height);}catch(e){return null;}
+      const b=await canvasBlob(c);
+      return b&&b.size>500?b:null;
+    }
+    function sources(R){
+      const out=[];
+      document.querySelectorAll('video,img').forEach(el=>{
+        const r=el.getBoundingClientRect();
+        const ix=Math.min(R.R,r.right)-Math.max(R.L,r.left),iy=Math.min(R.B,r.bottom)-Math.max(R.T,r.top);
+        if(ix>20&&iy>20)out.push({el,r,score:ix*iy*(el.tagName==='VIDEO'?1.5:1)});
+      });
+      return out.sort((a,b)=>b.score-a.score);
+    }
     async function captureCanvas(R){
-      const v=videoEl();
-      if(v&&v.videoWidth&&v.readyState>=2){
-        const r=v.getBoundingClientRect(),kx=v.videoWidth/r.width,ky=v.videoHeight/r.height;
-        const x=Math.max(0,(R.L-r.left)*kx),y=Math.max(0,(R.T-r.top)*ky),w=Math.min(v.videoWidth-x,(R.R-R.L)*kx),h=Math.min(v.videoHeight-y,(R.B-R.T)*ky);
-        if(w>10&&h>10){const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);try{c.getContext('2d').drawImage(v,x,y,w,h,0,0,c.width,c.height);const b=await canvasBlob(c);if(b&&b.size>500)return b;}catch(e){}}
+      for(const {el,r} of sources(R)){
+        const fit=getComputedStyle(el).objectFit||'fill';
+        // 1) live video frame
+        if(el.tagName==='VIDEO'&&el.videoWidth&&el.readyState>=2){
+          const c=document.createElement('canvas');c.width=el.videoWidth;c.height=el.videoHeight;
+          try{c.getContext('2d').drawImage(el,0,0);const bmp=await bitmapOf(await canvasBlob(c));const b=bmp&&await cropBitmap(bmp,R,r,fit);if(b)return b;}catch(e){}
+        }
+        // 2) image/poster URL via fetch/GM (CORS-safe), crop region; fallback full image
+        const urls=[el.currentSrc,el.src,el.poster,el.getAttribute&&el.getAttribute('data-src')].filter(Boolean);
+        for(const url of [...new Set(urls)]){
+          const blob=await fetchBlob(url);
+          if(!blob)continue;
+          const bmp=await bitmapOf(blob);
+          if(bmp){const b=await cropBitmap(bmp,R,r,fit);if(b)return b;}
+          if(blob.size>500)return blob; // full image fallback, never blank
+        }
+        // 3) direct img canvas (same-origin)
+        if(el.tagName==='IMG'&&el.naturalWidth){
+          const b=await cropBitmap(el,R,r,fit);if(b)return b;
+        }
       }
-      return null; // canvas only, never screen-share prompt
+      return null;
     }
     async function camera(full){
       let R;
       if(full){const v=anchorEl();if(!v)return toast('مفيش فيديو');const r=v.getBoundingClientRect();R={L:r.left,T:r.top,R:r.right,B:r.bottom};}
       else{R=await selectRegion();if(!R)return;}
       try{
+        toast('بلقط الصورة...');
         const blob=await captureCanvas(R);
-        if(!blob||blob.size<500)return toast('الصورة فاضية');
+        if(!blob||blob.size<500)return toast('مقدرتش ألقط — قرّب المربع على الصورة وجرّب تاني');
         let copied=false;
-        try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob.type==='image/png'?blob:await createImageBitmap(blob).then(async bmp=>{const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);return new Promise(r=>c.toBlob(r,'image/png'));})})]);copied=true;}catch(e){}
+        try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);copied=true;}catch(e){}
         try{if(typeof GM_setValue==='function'){const fr=new FileReader();fr.onload=()=>{try{GM_setValue('fcf_frame',String(fr.result).split(',')[1]);}catch(e){}};fr.readAsDataURL(blob);}}catch(e){}
         window.open('https://camgirlfinder.net/search','_blank');
         toast(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة');
