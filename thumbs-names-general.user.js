@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.46
+// @version      3.2.47
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -131,7 +131,7 @@
               a.href=ORIGIN+'/performer/'+encodeURIComponent(row.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
               a.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
               if(row.thumb){const im=document.createElement('img');im.src=row.thumb;im.alt='';im.loading='lazy';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
-              const sp=document.createElement('span');sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
+              const sp=document.createElement('div');sp.style.cssText='font-size:18px;font-weight:700;margin-top:10px;word-break:break-word';sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
               body.appendChild(a);
             });
           },
@@ -311,10 +311,10 @@
         btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
         if(panel)panel.remove();
         panel=document.createElement('div');
-        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(430px,94vw);max-height:94vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:12px;box-sizing:border-box;color:#eee;font:13px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        panel.style.cssText='position:fixed;inset:8px;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:2px solid #ffb300;border-radius:14px;padding:18px;box-sizing:border-box;color:#eee;font:16px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
-        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.color='#ffb300';
-        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.cssText='color:#ffb300;font-size:24px';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:#222;border:1px solid #555;border-radius:8px;color:#eee;cursor:pointer;font-size:24px;padding:4px 14px';
         close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
         document.body.appendChild(panel);
@@ -391,12 +391,12 @@
         await worker();
         try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
         prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
-        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
           const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
-          a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+          a.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
           const wrap=document.createElement('div');
-          wrap.style.cssText='position:relative;width:96px;height:60px;flex:0 0 96px;overflow:hidden;border-radius:5px;background:#222;display:'+(p.thumb?'block':'none');
+          wrap.style.cssText='position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222;display:'+(p.thumb?'block':'none');
           const im=document.createElement('img');im.loading='lazy';im.alt=p.name;im.referrerPolicy='no-referrer';
           // Contact-sheet thumbs: scale 4x inside overflow-hidden wrap so only first frame shows (one model image).
           const sheet=p.sheet!==false;
@@ -404,10 +404,10 @@
           if(p.thumb)im.src=p.thumb;
           wrap.appendChild(im);
           const ph2=document.createElement('div');ph2.textContent=(p.name[0]||'?').toUpperCase();
-          ph2.style.cssText='width:96px;height:60px;flex:0 0 96px;display:'+(p.thumb?'none':'flex')+';align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700';
+          ph2.style.cssText='width:100%;aspect-ratio:16/10;display:'+(p.thumb?'none':'flex')+';align-items:center;justify-content:center;border-radius:9px;background:#2a2a2a;color:#ffb300;font-size:64px;font-weight:700';
           im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};
           a.append(wrap,ph2);
-          const sp=document.createElement('span');sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':'');a.appendChild(sp);panel.appendChild(a);
+          const sp=document.createElement('div');sp.style.cssText='font-size:18px;font-weight:700;margin-top:10px;word-break:break-word';sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':'');a.appendChild(sp);grid.appendChild(a);
         });
         if(!performers.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات مطابقة في الموقع.';panel.appendChild(d);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
