@@ -1,14 +1,19 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.1.0
+// @version      1.2.0
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
 // @match        *://recutrans.me/*
 // @match        *://*.recutrans.me/*
+// @match        *://camgirlfinder.net/*
+// @match        *://*.camgirlfinder.net/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
 // @connect      raw.githubusercontent.com
 // ==/UserScript==
 
@@ -17,7 +22,7 @@
   // Immediate Liked redirect before fetching the main script, so the
   // profile page never flashes. Respect the one-time back exception
   // set by the main script (Recent / Back to performer links).
-  var m = location.pathname.match(/^\/performer\/([^/]+)\/?$/i);
+  var m = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname) ? location.pathname.match(/^\/performer\/([^/]+)\/?$/i) : null;
   if (m) {
     var skip = false;
     try {
