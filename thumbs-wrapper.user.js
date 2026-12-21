@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.5.0
+// @version      1.5.1
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
@@ -11,6 +11,10 @@
 // @grant        GM_getValue
 // @grant        GM_deleteValue
 // @grant        unsafeWindow
+// @connect      recutrans.me
+// @connect      recu.me
+// @connect      camgirlfinder.net
+// @connect      raw.githubusercontent.com
 // @connect      *
 // ==/UserScript==
 
@@ -38,11 +42,14 @@
   // page-realm callbacks into GM_xmlhttpRequest can fail silently.
   // Only primitives cross here; GM call + callbacks stay in sandbox.
   try {
-    unsafeWindow.addEventListener('message', function (ev) {
+    var onReq = function (ev) {
       var d = ev.data;
       if (!d || d.__rtReq !== 1 || !d.id || !d.url) return;
       var reply = function (ok, status, text, err) {
-        try { unsafeWindow.postMessage({ __rtRes: 1, id: d.id, ok: ok, status: status || 0, text: text || '', err: err || '' }, '*'); } catch (e) {}
+        var msg = { __rtRes: 1, id: d.id, ok: ok, status: status || 0, text: text || '', err: err || '' };
+        try { if (ev.source && ev.source.postMessage) ev.source.postMessage(msg, '*'); } catch (e) {}
+        try { unsafeWindow.postMessage(msg, '*'); } catch (e) {}
+        try { window.postMessage(msg, '*'); } catch (e) {}
       };
       try {
         GM_xmlhttpRequest({
@@ -54,7 +61,10 @@
           onabort: function () { reply(false, 0, '', 'abort'); }
         });
       } catch (e) { reply(false, 0, '', String(e && e.message || e)); }
-    });
+    };
+    // Listen on both sandbox and page windows: eval'd main may post to either.
+    try { window.addEventListener('message', onReq); } catch (e) {}
+    try { unsafeWindow.addEventListener('message', onReq); } catch (e) {}
   } catch (e) {}
   var url = 'https://raw.githubusercontent.com/M0stafa95/recu-thumbs-userscript/main/thumbs-names-general.user.js?t=' + Date.now();
   GM_xmlhttpRequest({
