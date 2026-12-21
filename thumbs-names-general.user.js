@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.21
+// @version      3.2.22
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -172,9 +172,7 @@
             row.addEventListener('mousedown',(ev)=>{
               if(ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||ev.button!==0){ window.open(location.origin+'/performer/'+encodeURIComponent(name),'_blank'); return; }
               ev.preventDefault(); ev.stopPropagation();
-              input.value=name; input.focus({preventScroll:true});
-              try{input.setSelectionRange(name.length,name.length);}catch(e){}
-              d.style.display='block'; positionDropdown(input); // click fills, list stays
+              location.href=location.origin+'/performer/'+encodeURIComponent(name); // left click opens same page
             });
             d.appendChild(row);
           }
@@ -255,11 +253,7 @@
       if (!s) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      keepListOpen(s.list);
-      setVal(s.input, s.name);
-      s.input.focus({ preventScroll: true });
-      try { s.input.setSelectionRange(s.name.length, s.name.length); } catch (err) {}
-      keepListOpen(s.list);
+      location.href=location.origin+'/performer/'+encodeURIComponent(s.name); // left click opens same page
     }
     // mousedown first so the input never blurs (blur is what hides the list);
     // click as backstop for items that only react there.
