@@ -1,14 +1,10 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.28
+// @version      3.2.29
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
-// @match        *://recu.me/*
-// @match        *://*.recu.me/*
-// @match        *://recutrans.me/*
-// @match        *://*.recutrans.me/*
-// @match        *://camgirlfinder.net/*
-// @match        *://*.camgirlfinder.net/*
+// @match        *://*/*
+// @match        file:///*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
@@ -20,9 +16,109 @@
 (function () {
   'use strict';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
-  if (!IS_CAMGIRL && !/(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname)) return;
+  const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
+
+
+  // Recutrans inline (merged): select a username on any other site to
+  // preview Recutrans search in a popup; inside that iframe (#rt=name)
+  // isolate the site search box and type the name.
+  {
+    const HOST='recutrans.me', ORIGIN='https://'+HOST;
+    const USERNAME_RE=/^[A-Za-z0-9_.-]{2,45}$/;
+    const cleanUsername=raw=>{const n=String(raw||'').trim().replace(/^@/,'');return USERNAME_RE.test(n)?n:'';};
+    if(IS_RECU){
+      const hp=new URLSearchParams(location.hash.slice(1));
+      const name=cleanUsername(hp.get('rt')||'');
+      if(name){
+        const start=()=>{
+          const css=document.createElement('style');
+          css.textContent='html,body{background:#0d0d0d!important;margin:0!important;overflow:hidden!important}body{padding:8px!important;box-sizing:border-box!important}.search-box{display:flex!important;width:100%!important}.search-box-result{position:static!important;width:100%!important;margin-top:6px!important;max-height:320px!important;overflow-y:auto!important}.search-box-result.show{display:block!important}';
+          (document.head||document.documentElement).appendChild(css);
+          let parentOrigin='';const claimed=hp.get('o')||'';
+          try{const u=new URL(claimed);if((u.protocol==='https:'||u.protocol==='http:')&&u.origin===claimed)parentOrigin=u.origin;}catch(e){}
+          if(!parentOrigin){try{parentOrigin=new URL(document.referrer).origin;}catch(e){}}
+          let queued=false;
+          const syncHeight=()=>{if(!parentOrigin||window.parent===window||queued)return;queued=true;requestAnimationFrame(()=>{queued=false;if(document.body)window.parent.postMessage({type:'rtHeight',height:document.body.scrollHeight},parentOrigin);});};
+          if(document.body&&'ResizeObserver' in window)new ResizeObserver(syncHeight).observe(document.body);
+          const isolate=inp=>{
+            const chain=new Set();let n=inp;while(n){chain.add(n);n=n.parentElement;}
+            document.querySelectorAll('body *').forEach(el=>{if(!chain.has(el)&&!el.closest('.search-box-result'))el.style.setProperty('display','none','important');});
+            chain.forEach(el=>{if(!el.style)return;for(const [k,v] of [['position','static'],['overflow','visible'],['height','auto'],['max-height','none'],['background','transparent'],['padding','0'],['margin','0'],['opacity','1'],['transform','none'],['display','block'],['visibility','visible']])el.style.setProperty(k,v,'important');});
+            const sb=inp.closest('.search-box');if(sb)sb.style.setProperty('display','flex','important');
+            inp.style.cssText+='display:block!important;visibility:visible!important;opacity:1!important;width:100%!important;height:38px!important;font-size:14px!important;background:#1b1b1b!important;color:#eee!important;border:1px solid #444!important;border-radius:6px!important;padding:0 10px!important;box-sizing:border-box!important';
+            syncHeight();
+          };
+          const type=(inp,text)=>{
+            isolate(inp);inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));inp.click();inp.focus();
+            let i=0;const step=()=>{const v=text.slice(0,i);inp.value=v;
+              inp.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v.slice(-1)}));
+              inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:v.slice(-1)}));
+              if(i++<text.length)return setTimeout(step,35);
+              const res=document.querySelector('.search-box-result');if(res){res.classList.add('show');res.style.display='block';}
+              syncHeight();};step();
+          };
+          let tries=0;const tick=()=>{
+            const all=[...document.querySelectorAll('input.js-performer-search-suggest, input[placeholder*="Find as you type"], input[name="q"]')];
+            const inp=all.find(i=>i.getClientRects().length)||all[0];
+            if(inp)return type(inp,name);
+            if(++tries<80)setTimeout(tick,200);
+          };tick();
+        };
+        if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+        return;
+      }
+    } else if(!IS_CAMGIRL){
+      let box=null,ifr=null;
+      const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
+      window.addEventListener('message',e=>{
+        if(!ifr||!box||e.origin!==ORIGIN||e.source!==ifr.contentWindow)return;
+        if(!e.data||e.data.type!=='rtHeight')return;
+        const h=Number(e.data.height);if(Number.isFinite(h))ifr.style.height=Math.min(400,Math.max(60,h))+'px';
+      });
+      const open=(raw,rect)=>{
+        const name=cleanUsername(raw);if(!name)return;
+        let url=ORIGIN+'/#rt='+encodeURIComponent(name);
+        if(location.origin&&location.origin!=='null')url+='&o='+encodeURIComponent(location.origin);
+        closeBox();
+        box=document.createElement('div');
+        const top=Math.min(window.innerHeight-200,Math.max(10,rect.bottom+8));
+        const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px rgba(0,0,0,.8)';
+        const header=document.createElement('div');
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;font:12px system-ui;color:#eee;cursor:move;user-select:none';
+        const title=document.createElement('b');title.textContent=name;
+        title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=url;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
+        const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
+        closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
+        closeBtn.addEventListener('click',closeBox);
+        header.append(title,tabLink,closeBtn);
+        ifr=document.createElement('iframe');ifr.src=url;ifr.title='Recutrans search: '+name;
+        ifr.style.cssText='border:0;width:100%;height:65px;transition:height .15s ease';
+        box.append(header,ifr);(document.body||document.documentElement).appendChild(box);
+        header.addEventListener('pointerdown',e=>{
+          if(e.target===tabLink||e.target===closeBtn)return;
+          const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+          header.setPointerCapture(e.pointerId);
+          const mv=ev=>{box.style.left=Math.min(window.innerWidth-60,Math.max(0,ev.clientX-dx))+'px';box.style.top=Math.min(window.innerHeight-40,Math.max(0,ev.clientY-dy))+'px';};
+          const up=()=>{header.removeEventListener('pointermove',mv);header.removeEventListener('pointerup',up);header.removeEventListener('pointercancel',up);};
+          header.addEventListener('pointermove',mv);header.addEventListener('pointerup',up);header.addEventListener('pointercancel',up);
+          e.preventDefault();
+        });
+      };
+      document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
+      document.addEventListener('mouseup',e=>{
+        if(box&&box.contains(e.target))return;
+        const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+        const t=String(sel).trim();if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
+      });
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
+      return;
+    }
+  }
 
   // CamGirlFinder: receive the frame captured on recutrans (stored via
   // GM_setValue by the Camera button), upload it and search automatically.
