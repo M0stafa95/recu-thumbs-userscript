@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.42
+// @version      3.2.43
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -528,22 +528,48 @@
     }
     function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
-    // Hide the site's own suggestion item whose text is exactly
-    // "request" (the native dropdown still shows it even though our
-    // own dropdown/popup already filter it out). A MutationObserver
-    // re-checks whenever the native list is rebuilt or re-labelled;
-    // if a hidden row is later reused for a real name it is restored.
+    // Hide the site's own suggestion row whose text is exactly
+    // "request". The native dropdown is a generic element appended
+    // at the end of <body> (no search/suggest classes to key on),
+    // so scan broadly: any clickable row anywhere on a recu page
+    // whose whole text is exactly "request" gets hidden. A
+    // MutationObserver re-checks whenever the list is rebuilt or
+    // re-labelled; a hidden row reused for a real name is restored.
     (function hideNativeRequestSuggestion() {
-      const CONTAINERS = '.search-box-result, [class*="search-suggest" i], ' +
-        '[class*="performer-search" i], [class*="suggest" i], ' +
-        '[class*="autocomplete" i], [role="listbox"]';
       const norm = (el) => clean(el && el.textContent)
         .replace(/^[^\p{L}\p{N}_]+/u, '').replace(/[^\p{L}\p{N}_]+$/u, '')
         .toLowerCase();
-      let queued = false;
+      const ROWS = 'a[href], li, button, [role="option"], [role="menuitem"],' +
+        ' [onclick], div, span';
+      function clickable(el) {
+        for (let n = el, i = 0; n && n !== document.body && i < 5;
+             n = n.parentElement, i++) {
+          if (n.matches && n.matches('a[href], li, button, [role="option"],' +
+              ' [role="menuitem"], [onclick]')) return true;
+          try {
+            if (getComputedStyle(n).cursor === 'pointer') return true;
+          } catch (e) {}
+        }
+        return false;
+      }
+      // Climb to the outermost ancestor that still says exactly
+      // "request" so the whole row (icon + label) disappears, not
+      // just the inner label leaving a blank clickable strip.
+      function rowOf(el) {
+        let row = el;
+        for (let n = el.parentElement, i = 0;
+             n && n !== document.body && i < 5; n = n.parentElement, i++) {
+          if (norm(n) !== 'request') break;
+          row = n;
+        }
+        return row;
+      }
+      let queued = false, lastRun = 0;
       function scan() {
         queued = false;
+        lastRun = Date.now();
         try {
+          if (!document.body) return;
           // Restore rows we hid that no longer say exactly "request".
           for (const el of document.querySelectorAll('[data-rt-hidden-request]')) {
             if (norm(el) !== 'request') {
@@ -551,34 +577,31 @@
               el.style.removeProperty('display');
             }
           }
-          for (const box of document.querySelectorAll(CONTAINERS)) {
-            if (box.id === 'rt-suggest' || box.tagName === 'INPUT') continue;
-            const candidates = [...box.querySelectorAll(
-              'li, a[href], [role="option"], div')];
-            // Shallowest exact match first: hide the row itself, not
-            // an inner span (which would leave a blank row behind).
-            candidates.sort((a, b) => {
-              let da = 0, db = 0;
-              for (let n = a; n && n !== box; n = n.parentElement) da++;
-              for (let n = b; n && n !== box; n = n.parentElement) db++;
-              return da - db;
-            });
-            for (const el of candidates) {
-              if (el.closest('#rt-suggest')) continue;
-              if (el.hasAttribute('data-rt-hidden-request')) continue;
-              if (el.parentElement && el.parentElement.closest('[data-rt-hidden-request]')) continue;
-              if (norm(el) === 'request') {
-                el.setAttribute('data-rt-hidden-request', '1');
-                el.style.setProperty('display', 'none', 'important');
-              }
-            }
+          for (const el of document.body.querySelectorAll(ROWS)) {
+            if (el.closest('[id^="rt-"], [class^="rt-"]')) continue;
+            if (el.hasAttribute('data-rt-hidden-request')) continue;
+            if (el.parentElement &&
+                el.parentElement.closest('[data-rt-hidden-request]')) continue;
+            const t = el.textContent;
+            if (!t || t.length > 24 || norm(el) !== 'request') continue;
+            const row = rowOf(el);
+            if (!row || row === document.body) continue;
+            if (row.closest('[id^="rt-"], [class^="rt-"]')) continue;
+            if (!clickable(row)) continue;
+            // Row-sized only: never swallow a big page section that
+            // happens to contain nothing but the word.
+            const r = row.getBoundingClientRect();
+            if (r.height > 90 || r.width < 40) continue;
+            row.setAttribute('data-rt-hidden-request', '1');
+            row.style.setProperty('display', 'none', 'important');
           }
         } catch (e) {}
       }
       function schedule() {
         if (queued) return;
         queued = true;
-        requestAnimationFrame(scan);
+        const wait = Math.max(0, 120 - (Date.now() - lastRun));
+        setTimeout(() => requestAnimationFrame(scan), wait);
       }
       try {
         new MutationObserver(schedule).observe(document.documentElement, {
