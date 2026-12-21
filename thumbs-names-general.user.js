@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.20
+// @version      3.2.21
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -1380,30 +1380,15 @@
   apply();
   setInterval(apply, 5000);
 
-  // Send to RecuDownloader (merged): video pages only.
+  // Video actions: RecuDown + Last Recent + Camera, top-right over video AND bottom-right.
   (function(){
-    if(window.top!==window.self||window.__recuDownMerged)return; window.__recuDownMerged=true;
+    if(window.top!==window.self||window.__recuActionsMerged)return;window.__recuActionsMerged=true;
     const isVideo=()=>/\/video\/[^/]+/.test(location.pathname)||new URLSearchParams(location.search).has('video');
-    const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
-    const norm=raw=>{const a=raw.trim().split(':').map(Number);if(a.some(isNaN))return'';if(a.length===2)return'00:'+String(a[0]).padStart(2,'0')+':'+String(a[1]).padStart(2,'0');if(a.length===3)return a.map(v=>String(v).padStart(2,'0')).join(':');return'';};
-    const duration=()=>{const v=document.querySelector('video');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();if(/^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(t)){const n=norm(t);if(n&&n!=='00:00:00')return n;}}return'';};
-    const anchor=()=>{const v=document.querySelector('video');if(v)return v;for(const el of document.querySelectorAll('button,a,div,span')){if(/^\s*play video\s*$/i.test(el.textContent||'')){let p=el;for(let i=0;i<6&&p;i++){const r=p.getBoundingClientRect();if(r.width>400&&r.height>200)return p;p=p.parentElement;}}}let best=null,bw=400;for(const img of document.querySelectorAll('img')){const r=img.getBoundingClientRect();if(r.width>bw&&r.height>200){best=img;bw=r.width;}}return best;};
-    const place=b=>{const v=anchor();if(!v){b.style.display='';b.style.top='12px';b.style.right='24px';return;}const r=v.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=0||r.top>=window.innerHeight){b.style.display='none';return;}b.style.display='';b.style.top=Math.max(8,r.top+12)+'px';b.style.right=Math.max(8,window.innerWidth-r.right+12)+'px';};
-    const toast=msg=>{let t=document.getElementById('recudown-toast');if(!t){t=document.createElement('div');t.id='recudown-toast';t.style.cssText='position:fixed;right:24px;top:64px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#1f6feb;color:#fff;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}const b=document.getElementById('recudown-bubble');if(b&&b.style.display!=='none'){t.style.top=(parseFloat(b.style.top||'12')+44)+'px';t.style.right=b.style.right;}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',1800);};
-    // No duplicate guard: the same URL may be sent repeatedly for more clips.
-    const send=()=>{const d=duration();const a=document.createElement('a');a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'');a.style.display='none';document.body.appendChild(a);a.click();a.remove();toast(d?'Sent ('+d+') to RecuDownloader!':'Sent to RecuDownloader!');};
-    const ensure=()=>{if(!document.body)return;const old=document.getElementById('recudown-bubble');if(!isVideo()){old&&old.remove();return;}if(old){place(old);return;}const b=document.createElement('button');b.id='recudown-bubble';b.type='button';b.textContent='⬇ RecuDown';b.title='Send this video to RecuDownloader';b.style.cssText='position:fixed;z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;background:#1f6feb;color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)';b.onclick=e=>{e.preventDefault();e.stopPropagation();send();};document.body.appendChild(b);place(b);};
-    window.addEventListener('scroll',()=>{const b=document.getElementById('recudown-bubble');if(b)place(b);},{passive:true});
-    window.addEventListener('resize',()=>{const b=document.getElementById('recudown-bubble');if(b)place(b);});
-    let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(ensure,300);};
-    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
-  })();
-
-  // Recu Last Page Bubble (merged): performer/video pages.
-  (function(){
-    if(window.top!==window.self||window.__recuLastMerged)return; window.__recuLastMerged=true;
     const performer=()=>{const a=location.pathname.replace(/^\/+|\/+$/g,'').split('/');if(a[0]==='performer'&&a[1])return decodeURIComponent(a[1]);if(a[1]==='video'&&a[0])return decodeURIComponent(a[0]);return'';};
+    const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
+    const duration=()=>{const v=document.querySelector('video');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();const m=t.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);if(m){const n=String(m[1]||0).padStart(2,'0')+':'+m[2].padStart(2,'0')+':'+m[3];if(n!=='00:00:00')return n;}}return'';};
+    const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
+    const send=()=>{const d=duration();const a=document.createElement('a');a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'');a.style.display='none';document.body.appendChild(a);a.click();a.remove();toast(d?'Sent ('+d+') to RecuDownloader!':'Sent to RecuDownloader!');};
     const pageUrl=(name,n)=>location.origin+'/performer/'+encodeURIComponent(name)+'/latest'+(n>1?'/page/'+n:'');
     const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
     const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
@@ -1412,46 +1397,89 @@
     async function findLast(name,status){
       const key='recuLastPage:'+name.toLowerCase();
       try{const c=sessionStorage.getItem(key);if(c)return +c;}catch(e){}
-      status('⏳ 1');
-      let doc=await fetchDoc(pageUrl(name,1));
-      let lo=Math.max(1,highest(doc,name));
-      // If pagination already exposes the last page, one confirm fetch settles it.
+      status('⏳ 1');let doc=await fetchDoc(pageUrl(name,1));let lo=Math.max(1,highest(doc,name));
       if(lo>1){status('⏳ '+lo);doc=await fetchDoc(pageUrl(name,lo));const h=highest(doc,name);if(h<=lo&&hasRecs(doc,name)){try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;}lo=Math.max(lo,h);}
-      // Exponential probe for first empty page, then binary search.
       let step=1,hi=null;
-      while(lo<10000){
-        const probe=Math.min(10000,lo+step);status('⏳ '+probe);
-        let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,probe)),name);}catch(e){ok=false;}
-        if(ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}
-      }
+      while(lo<10000){const probe=Math.min(10000,lo+step);status('⏳ '+probe);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,probe)),name);}catch(e){}if(ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}}
       if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,mid)),name);}catch(e){}if(ok)lo=mid;else hi=mid;}}
-      try{sessionStorage.setItem(key,String(lo));}catch(e){}
-      return lo;
+      try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;
     }
-    const place=b=>{const d=document.getElementById('recudown-bubble');if(d&&d.style.display!=='none'){b.style.display='';b.style.top=(parseFloat(d.style.top||'12')+44)+'px';b.style.right=d.style.right||'24px';return;}const v=document.querySelector('video');if(v){const r=v.getBoundingClientRect();if(r.width>0&&r.bottom>0&&r.top<window.innerHeight){b.style.display='';b.style.top=Math.max(8,r.top+56)+'px';b.style.right=Math.max(8,window.innerWidth-r.right+12)+'px';return;}b.style.display='none';return;}b.style.display='';b.style.top='12px';b.style.right='24px';};
-    const ensure=()=>{if(!document.body)return;const name=performer();const old=document.getElementById('recudown-last-page-bubble');if(!name){old&&old.remove();return;}if(old){place(old);return;}
-      const b=document.createElement('button');b.id='recudown-last-page-bubble';b.type='button';b.textContent='⏭ Last Recent';b.title='Go to the last page of Recent recordings (/latest)';
-      b.style.cssText='position:fixed;z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;background:#dc2626;color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)';
-      let busy=false;b.onclick=async e=>{e.preventDefault();e.stopPropagation();if(busy)return;busy=true;const n=performer();try{const last=await findLast(n,s=>{b.textContent=s;});location.href=pageUrl(n,last);}catch(err){b.textContent='⚠ Error';busy=false;setTimeout(()=>{b.textContent='⏭ Last Recent';},2000);}};
-      document.body.appendChild(b);place(b);};
-    window.addEventListener('scroll',()=>{const b=document.getElementById('recudown-last-page-bubble');if(b)place(b);},{passive:true});
-    window.addEventListener('resize',()=>{const b=document.getElementById('recudown-last-page-bubble');if(b)place(b);});
-    let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(ensure,300);};
-    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
+    let lastBusy=false;
+    const goLast=async btn=>{if(lastBusy)return;lastBusy=true;const n=performer();const label=btn.textContent;try{const last=await findLast(n,s=>document.querySelectorAll('.recu-last-btn').forEach(b=>b.textContent=s));location.href=pageUrl(n,last);}catch(e){document.querySelectorAll('.recu-last-btn').forEach(b=>b.textContent='⚠ Error');lastBusy=false;setTimeout(()=>document.querySelectorAll('.recu-last-btn').forEach(b=>b.textContent='⏭ Last Recent'),2000);}};
+    const videoEl=()=>{let best=null,area=0;document.querySelectorAll('video').forEach(v=>{const r=v.getBoundingClientRect();if(r.width>200&&r.height>100&&r.width*r.height>area){best=v;area=r.width*r.height;}});return best;};
+    const anchorEl=()=>videoEl()||(()=>{let best=null,bw=400;document.querySelectorAll('img').forEach(img=>{const r=img.getBoundingClientRect();if(r.width>bw&&r.height>200){best=img;bw=r.width;}});return best;})();
+    function selectRegion(){return new Promise(resolve=>{const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(0,0,0,.2);pointer-events:auto';const sel=document.createElement('div');sel.style.cssText='position:fixed;border:2px solid #22c55e;display:none;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.45)';const tip=document.createElement('div');tip.textContent='ارسم مربع حوالين الوش — Esc للإلغاء';tip.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#22c55e;border:1px solid #22c55e;padding:6px 14px;border-radius:6px;font:13px system-ui;pointer-events:none';ov.append(sel,tip);document.body.appendChild(ov);let sx=0,sy=0,drag=false;const kill=r=>{ov.remove();document.removeEventListener('keydown',esc,true);resolve(r);};const esc=e=>{if(e.key==='Escape'){e.stopPropagation();kill(null);}};document.addEventListener('keydown',esc,true);ov.addEventListener('pointerdown',e=>{drag=true;sx=e.clientX;sy=e.clientY;tip.remove();sel.style.display='block';e.preventDefault();e.stopPropagation();},true);ov.addEventListener('pointermove',e=>{if(!drag)return;sel.style.left=Math.min(sx,e.clientX)+'px';sel.style.top=Math.min(sy,e.clientY)+'px';sel.style.width=Math.abs(e.clientX-sx)+'px';sel.style.height=Math.abs(e.clientY-sy)+'px';},true);ov.addEventListener('pointerup',e=>{drag=false;const R={L:Math.min(sx,e.clientX),T:Math.min(sy,e.clientY),R:Math.max(sx,e.clientX),B:Math.max(sy,e.clientY)};kill(R.R-R.L<20||R.B-R.T<20?null:R);},true);});}
+    const canvasBlob=c=>new Promise(res=>{try{c.toBlob(b=>res(b),'image/jpeg',0.92);}catch(e){res(null);}});
+    async function captureCanvas(R){
+      const v=videoEl();
+      if(v&&v.videoWidth&&v.readyState>=2){
+        const r=v.getBoundingClientRect(),kx=v.videoWidth/r.width,ky=v.videoHeight/r.height;
+        const x=Math.max(0,(R.L-r.left)*kx),y=Math.max(0,(R.T-r.top)*ky),w=Math.min(v.videoWidth-x,(R.R-R.L)*kx),h=Math.min(v.videoHeight-y,(R.B-R.T)*ky);
+        if(w>10&&h>10){const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);try{c.getContext('2d').drawImage(v,x,y,w,h,0,0,c.width,c.height);const b=await canvasBlob(c);if(b&&b.size>500)return b;}catch(e){}}
+      }
+      // Screen-capture fallback for tainted/DRM video.
+      const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false,preferCurrentTab:true});
+      try{const sv=document.createElement('video');sv.muted=true;sv.srcObject=stream;await sv.play();await new Promise(r=>setTimeout(r,400));
+        const kx=sv.videoWidth/innerWidth,ky=sv.videoHeight/innerHeight,c=document.createElement('canvas');
+        c.width=Math.round((R.R-R.L)*kx);c.height=Math.round((R.B-R.T)*ky);
+        c.getContext('2d').drawImage(sv,R.L*kx,R.T*ky,c.width,c.height,0,0,c.width,c.height);
+        return await canvasBlob(c);
+      }finally{stream.getTracks().forEach(t=>t.stop());}
+    }
+    async function camera(full){
+      let R;
+      if(full){const v=anchorEl();if(!v)return toast('مفيش فيديو');const r=v.getBoundingClientRect();R={L:r.left,T:r.top,R:r.right,B:r.bottom};}
+      else{R=await selectRegion();if(!R)return;}
+      try{
+        const blob=await captureCanvas(R);
+        if(!blob||blob.size<500)return toast('الصورة فاضية');
+        let copied=false;
+        try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob.type==='image/png'?blob:await createImageBitmap(blob).then(async bmp=>{const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);return new Promise(r=>c.toBlob(r,'image/png'));})})]);copied=true;}catch(e){}
+        window.open('https://camgirlfinder.net/search','_blank');
+        toast(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة');
+      }catch(e){toast('لازم تسمح بمشاركة الشاشة');}
+    }
+    function makeBtn(cls,text,bg,title,action){
+      const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.title=title;
+      b.style.cssText='position:static;display:block;padding:8px 14px;border:0;border-radius:999px;background:'+bg+';color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:auto;touch-action:manipulation;user-select:none';
+      let lastFire=0;
+      const fire=e=>{e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();const now=Date.now();if(now-lastFire<600)return;lastFire=now;action(b,e);};
+      b.addEventListener('pointerdown',fire,true);
+      b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();},true);
+      return b;
+    }
+    function makeStack(id){
+      let box=document.getElementById(id);
+      if(box)return box;
+      box=document.createElement('div');box.id=id;
+      box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
+      box.append(
+        makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Send this video to RecuDownloader',()=>send()),
+        makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
+        makeBtn('recu-cam-btn','📷 Camera','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
+      );
+      document.body.appendChild(box);return box;
+    }
+    function ensure(){
+      if(!document.body)return;
+      const show=isVideo()||!!performer();
+      let top=document.getElementById('recu-actions-top'),bottom=document.getElementById('recu-actions-bottom');
+      if(!show){top&&top.remove();bottom&&bottom.remove();return;}
+      bottom=makeStack('recu-actions-bottom');
+      bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
+      bottom.querySelector('.recu-down-btn').style.display=isVideo()?'':'none';
+      bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'':'none';
+      const a=anchorEl();
+      if(isVideo()&&a){const r=a.getBoundingClientRect();
+        if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';top.style.bottom='auto';top.style.display='flex';}
+        else if(top)top.style.display='none';
+      }else if(top)top.remove();
+    }
+    let raf=0;const schedule=()=>{if(raf)return;raf=requestAnimationFrame(()=>{raf=0;ensure();});};
+    window.addEventListener('scroll',schedule,{passive:true});
+    window.addEventListener('resize',schedule);
+    let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
-  })();
-
-  // Fixed bottom-right button stack: RecuDown above Last Recent, no overlap on scroll.
-  (function(){
-    if(window.top!==window.self||window.__recuStackMerged)return;window.__recuStackMerged=true;
-    const ensure=()=>{if(!document.body)return;const down=document.getElementById('recudown-bubble'),last=document.getElementById('recudown-last-page-bubble');let box=document.getElementById('recu-button-stack');
-      if(!down&&!last){box&&box.remove();return;}
-      if(!box){box=document.createElement('div');box.id='recu-button-stack';box.style.cssText='position:fixed;right:24px;bottom:24px;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px';document.body.appendChild(box);}
-      [down,last].forEach(b=>{if(!b)return;b.style.position='static';b.style.display='';b.style.top='auto';b.style.right='auto';b.style.bottom='auto';box.appendChild(b);});
-    };
-    let t=null;const schedule=()=>{clearTimeout(t);t=setTimeout(ensure,100);};
-    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
-    setInterval(ensure,1000);ensure();
   })();
 
   run();
