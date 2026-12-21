@@ -26,12 +26,8 @@
 
   if (isHost) {
     // Inside the preview iframe: only act when a username was passed in the hash.
-    const grab = () => {
-      const m = location.hash.match(/^#rt=(.+)$/);
-      if (!m) return '';
-      try { return cleanUsername(decodeURIComponent(m[1])); } catch (e) { return ''; }
-    };
-    const name = grab();
+    const hashParams = new URLSearchParams(location.hash.slice(1));
+    const name = cleanUsername(hashParams.get('rt') || '');
     if (!name) return;
 
     const css = document.createElement('style');
@@ -43,9 +39,18 @@
     (document.head || document.documentElement).appendChild(css);
 
     // Send actual content height to the parent page, addressed to its exact
-    // origin (from the referrer) instead of broadcasting to '*'.
+    // origin (passed in the hash, referrer as fallback) instead of '*'.
     let parentOrigin = '';
-    try { parentOrigin = new URL(document.referrer).origin; } catch (e) { /* no referrer */ }
+    const claimed = hashParams.get('o') || '';
+    try {
+      const u = new URL(claimed);
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === claimed) {
+        parentOrigin = u.origin;
+      }
+    } catch (e) { /* invalid origin param */ }
+    if (!parentOrigin) {
+      try { parentOrigin = new URL(document.referrer).origin; } catch (e) { /* no referrer */ }
+    }
     let heightQueued = false;
     const syncHeight = () => {
       if (!parentOrigin || window.parent === window || heightQueued) return;
@@ -148,7 +153,10 @@
   const open = (raw, rect) => {
     const name = cleanUsername(raw);
     if (!name) return;
-    const url = ORIGIN + '/#rt=' + encodeURIComponent(name);
+    let url = ORIGIN + '/#rt=' + encodeURIComponent(name);
+    if (location.origin && location.origin !== 'null') {
+      url += '&o=' + encodeURIComponent(location.origin);
+    }
     closeBox();
 
     box = document.createElement('div');
