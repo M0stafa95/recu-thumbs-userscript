@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.29
+// @version      3.2.30
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -21,8 +21,9 @@
   window.__thumbsNamesGeneral = true;
 
 
-  // Recutrans inline (merged): select a username on any other site to
-  // preview Recutrans search in a popup; inside that iframe (#rt=name)
+  // Recutrans inline (merged): select a username on any other site
+  // (including CamGirlFinder) to preview Recutrans search in a popup;
+  // inside that iframe (#rt=name)
   // isolate the site search box and type the name.
   {
     const HOST='recutrans.me', ORIGIN='https://'+HOST;
@@ -69,7 +70,7 @@
         if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
         return;
       }
-    } else if(!IS_CAMGIRL){
+    } else {
       let box=null,ifr=null;
       const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
       window.addEventListener('message',e=>{
@@ -112,11 +113,14 @@
       document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
       document.addEventListener('mouseup',e=>{
         if(box&&box.contains(e.target))return;
+        if(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
         const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+        const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
+        if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
         const t=String(sel).trim();if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
       document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
-      return;
+      if(!IS_CAMGIRL)return;
     }
   }
 
