@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.30
+// @version      3.2.31
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -71,35 +71,31 @@
         return;
       }
     } else {
-      let box=null,ifr=null;
-      const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
-      window.addEventListener('message',e=>{
-        if(!ifr||!box||e.origin!==ORIGIN||e.source!==ifr.contentWindow)return;
-        if(!e.data||e.data.type!=='rtHeight')return;
-        const h=Number(e.data.height);if(Number.isFinite(h))ifr.style.height=Math.min(400,Math.max(60,h))+'px';
-      });
+      let box=null;
+      const closeBox=()=>{if(box){box.remove();box=null;}};
+      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
       const open=(raw,rect)=>{
         const name=cleanUsername(raw);if(!name)return;
-        let url=ORIGIN+'/#rt='+encodeURIComponent(name);
-        if(location.origin&&location.origin!=='null')url+='&o='+encodeURIComponent(location.origin);
+        const searchUrl=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name);
         closeBox();
         box=document.createElement('div');
-        const top=Math.min(window.innerHeight-200,Math.max(10,rect.bottom+8));
-        const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
-        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px rgba(0,0,0,.8)';
+        const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
+        const left=Math.min(window.innerWidth-300,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:280px;max-height:420px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px rgba(0,0,0,.8);font:12px system-ui;color:#eee';
         const header=document.createElement('div');
-        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;font:12px system-ui;color:#eee;cursor:move;user-select:none';
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;cursor:move;user-select:none';
         const title=document.createElement('b');title.textContent=name;
         title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=url;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=searchUrl;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
         tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
         const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
         closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
         closeBtn.addEventListener('click',closeBox);
         header.append(title,tabLink,closeBtn);
-        ifr=document.createElement('iframe');ifr.src=url;ifr.title='Recutrans search: '+name;
-        ifr.style.cssText='border:0;width:100%;height:65px;transition:height .15s ease';
-        box.append(header,ifr);(document.body||document.documentElement).appendChild(box);
+        const body=document.createElement('div');
+        body.style.cssText='overflow-y:auto;padding:8px';
+        body.textContent='بدوّر…';
+        box.append(header,body);(document.body||document.documentElement).appendChild(box);
         header.addEventListener('pointerdown',e=>{
           if(e.target===tabLink||e.target===closeBtn)return;
           const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
@@ -109,6 +105,37 @@
           header.addEventListener('pointermove',mv);header.addEventListener('pointerup',up);header.addEventListener('pointercancel',up);
           e.preventDefault();
         });
+        const fail=msg=>{if(!box)return;body.textContent='';const d=document.createElement('div');d.textContent=msg+' ';const a=document.createElement('a');a.textContent='افتح البحث في تاب ↗';a.href=searchUrl;a.target='_blank';a.rel='noopener noreferrer';a.style.color='#8ab4f8';d.appendChild(a);body.appendChild(d);};
+        gmXhr({method:'GET',url:searchUrl,timeout:15000,
+          onload:r=>{
+            if(!box)return;
+            const html=String(r.responseText||'');
+            if(/Security Check|Verifying your connection/i.test(html))return fail('الموقع طلب تحقق.');
+            const doc=new DOMParser().parseFromString(html,'text/html');
+            const seen=new Map();
+            doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+              const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+              let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+              if(!cleanUsername(n)||seen.has(n.toLowerCase()))return;
+              const img=a.querySelector('img')||(a.parentElement&&a.parentElement.querySelector('img'));
+              let src=img&&(img.getAttribute('src')||img.getAttribute('data-src')||'');
+              if(src&&src.startsWith('//'))src='https:'+src;else if(src&&src.startsWith('/'))src=ORIGIN+src;
+              if(/recu-og|logo/i.test(src||''))src='';
+              seen.set(n.toLowerCase(),{name:n,thumb:src||''});
+            });
+            const rows=[...seen.values()].sort((a,b)=>(b.name.toLowerCase()===name.toLowerCase())-(a.name.toLowerCase()===name.toLowerCase())).slice(0,30);
+            if(!rows.length)return fail('مفيش نتائج.');
+            body.textContent='';
+            rows.forEach(row=>{
+              const a=document.createElement('a');
+              a.href=ORIGIN+'/performer/'+encodeURIComponent(row.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+              a.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+              if(row.thumb){const im=document.createElement('img');im.src=row.thumb;im.alt='';im.loading='lazy';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
+              const sp=document.createElement('span');sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
+              body.appendChild(a);
+            });
+          },
+          onerror:()=>fail('البحث فشل.'),ontimeout:()=>fail('البحث اتأخر.')});
       };
       document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
       document.addEventListener('mouseup',e=>{
