@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.39
+// @version      3.2.40
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -116,7 +116,7 @@
             doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
               const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
               let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
-              if(!cleanUsername(n)||seen.has(n.toLowerCase()))return;
+              if(!cleanUsername(n)||n.toLowerCase()==='request'||seen.has(n.toLowerCase()))return;
               const img=a.querySelector('img')||(a.parentElement&&a.parentElement.querySelector('img'));
               let src=img&&(img.getAttribute('src')||img.getAttribute('data-src')||'');
               if(src&&src.startsWith('//'))src='https:'+src;else if(src&&src.startsWith('/'))src=ORIGIN+src;
