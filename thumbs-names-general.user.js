@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.48
+// @version      3.2.49
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -322,10 +322,23 @@
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>performers.set(normName(p.name),{name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,aliases:new Set(p.aliases||[])}));}catch(e){}
-        const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
+        // Similar-name variants: letter/digit/underscore added or removed.
+        const variantNames=base=>{const out=new Set(),b=base;
+          const add=v=>{if(v&&v.length>=2&&/^[A-Za-z0-9_.-]+$/.test(v)&&normName(v)!==normName(b))out.add(v);};
+          add(b.replace(/[_.-]+$/,''));add(b.replace(/\d+$/,''));add(b.replace(/[_.-]?\d+$/,''));
+          add(b+'_');add(b+'x');add(b+'1');add(b+'69');add(b+'_x');
+          if(b.length>3)add(b.slice(0,-1));
+          add(b.replace(/_/g,''));add(b.replace(/([a-z])\1$/i,'$1'));add(b+b.slice(-1));
+          return [...out].slice(0,8);};
+        const queue=[];
+        [...names].sort((a,b)=>normName(a).localeCompare(normName(b))).forEach(n=>{
+          queue.push({name:n,source:n,variant:false});
+          variantNames(n).forEach(v=>queue.push({name:v,source:n,variant:true}));
+        });
+        const totalQueue=queue.length;
         const worker=async()=>{
           while(queue.length){
-            const name=queue.shift();
+            const item=queue.shift();const name=item.name;
             try{
               const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
               const doc=new DOMParser().parseFromString(html,'text/html');
@@ -356,7 +369,7 @@
                 .map(x=>{
                   const nl=normName(x.name);
                   if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
-                  performers.get(nl).aliases.add(name);
+                  performers.get(nl).aliases.add(item.variant?('صيغة '+name+' ← '+item.source):name);
                   return x.name;
                 });
               for(const pname of found){
@@ -384,13 +397,13 @@
                 }catch(e){failed++;}
               }
             }catch(e){failed++;}
-            done++;btn.textContent='بيجمع… '+done+'/'+names.length;
-            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب':'');
+            done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
+            prog.textContent='اتفحص '+done+'/'+totalQueue+' اسم وصيغة — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب':'');
           }
         };
         await worker();
         try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
-        prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
           const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
