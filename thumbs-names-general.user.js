@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.32
+// @version      3.2.33
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -164,6 +164,106 @@
       };
       if (document.body) show(); else document.addEventListener('DOMContentLoaded', show, { once: true });
     };
+    // Collect all aliases from face-search results, search each on
+    // Recutrans, and aggregate performer + video links in one panel.
+    (() => {
+      const ORIGIN='https://recutrans.me';
+      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
+      const fetchHtml=url=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
+        onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
+        onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));
+      const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
+      const thumbOf=a=>{const el=a.querySelector('img,[style*="background"]')||(a.parentElement&&a.parentElement.querySelector('img,[style*="background"]'));
+        if(!el)return '';let s=el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||'';
+        if(!s){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
+        s=abs(s);return /recu-og|logo/i.test(s)?'':s;};
+      const resultNames=()=>{
+        const seen=new Map();
+        document.querySelectorAll('a[href*="/models/"]').forEach(a=>{
+          const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);if(!m)return;
+          let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+          if(/^[A-Za-z0-9_.-]{2,45}$/.test(n)&&!seen.has(n.toLowerCase()))seen.set(n.toLowerCase(),n);
+        });
+        return [...seen.values()].slice(0,20);
+      };
+      let panel=null;
+      const collect=async btn=>{
+        const names=resultNames();
+        if(!names.length){status('مفيش أسماء في النتائج لسه');return;}
+        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
+        if(panel)panel.remove();
+        panel=document.createElement('div');
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(430px,94vw);max-height:94vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:12px;box-sizing:border-box;color:#eee;font:13px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
+        const title=document.createElement('b');title.textContent='كل أسمائها وفيديوهاتها';title.style.color='#ffb300';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بالأسماء: '+names.join('، ');panel.appendChild(prog);
+        document.body.appendChild(panel);
+        const performers=new Map(), videos=new Map();let done=0,failed=0;
+        const queue=[...names];
+        const worker=async()=>{
+          while(queue.length){
+            const name=queue.shift();
+            try{
+              const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
+              const doc=new DOMParser().parseFromString(html,'text/html');
+              const found=[];
+              doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+                const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+                let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+                const nl=n.toLowerCase(),ql=name.toLowerCase();
+                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!(nl.includes(ql)||ql.includes(nl)))return;
+                if(!performers.has(nl)){performers.set(nl,{name:n,thumb:thumbOf(a),aliases:new Set()});found.push(n);}
+                performers.get(nl).aliases.add(name);
+              });
+              for(const pname of found.slice(0,8)){
+                try{
+                  const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(pname)+'/likes');
+                  const ld=new DOMParser().parseFromString(lh,'text/html');
+                  ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+                    const href=abs(a.getAttribute('href'));const vm=href.match(/\/video\/([^/?#]+)/);if(!vm)return;
+                    const key=vm[1];if(videos.has(key))return;
+                    const card=a.closest('div,li,article')||a;
+                    videos.set(key,{href,performer:pname,thumb:thumbOf(a)||thumbOf(card),label:(card.textContent||'').trim().replace(/\s+/g,' ').slice(0,90)});
+                  });
+                }catch(e){failed++;}
+              }
+            }catch(e){failed++;}
+            done++;btn.textContent='بيجمع… '+done+'/'+names.length;
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+performers.size+' حساب و'+videos.size+' فيديو'+(failed?' — فشل '+failed+' طلب':'');
+          }
+        };
+        await Promise.all([worker(),worker(),worker()]);
+        prog.textContent='خلص: '+performers.size+' حساب و'+videos.size+' فيديو من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
+          const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='display:flex;align-items:center;gap:9px;padding:6px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+          if(p.thumb){const im=document.createElement('img');im.src=p.thumb;im.loading='lazy';im.alt='';im.style.cssText='width:64px;height:40px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
+          const sp=document.createElement('span');sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')';a.appendChild(sp);panel.appendChild(a);
+        });
+        const vh=document.createElement('h3');vh.textContent='الفيديوهات ('+videos.size+')';vh.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(vh);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(2,1fr);gap:8px';panel.appendChild(grid);
+        [...videos.values()].forEach(v=>{
+          const a=document.createElement('a');a.href=v.href;a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='color:#eee;text-decoration:none;background:#171717;border-radius:6px;overflow:hidden';
+          if(v.thumb){const im=document.createElement('img');im.src=v.thumb;im.loading='lazy';im.alt='';im.style.cssText='width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
+          const sp=document.createElement('div');sp.textContent=v.performer+(v.label?' — '+v.label:'');sp.style.cssText='padding:5px;font-size:11px;line-height:1.35';a.appendChild(sp);grid.appendChild(a);
+        });
+        if(!performers.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات مطابقة في الموقع.';panel.appendChild(d);}
+        btn.disabled=false;btn.textContent='اجمع كل أسمائها وفيديوهاتها';
+      };
+      const mount=()=>{
+        if(!/^\/jobs\//.test(location.pathname)||document.getElementById('rt-collect-all')||!document.body)return;
+        const btn=document.createElement('button');btn.id='rt-collect-all';btn.type='button';
+        btn.textContent='اجمع كل أسمائها وفيديوهاتها';
+        btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
+        btn.onclick=()=>collect(btn);document.body.appendChild(btn);
+      };
+      if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
+      new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});
+    })();
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const waitFor = async (fn, ms) => { const t0 = Date.now();
       while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
