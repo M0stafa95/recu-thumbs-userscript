@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.50
+// @version      3.2.51
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -192,7 +192,7 @@
         const once=()=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
           onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
           onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));
-        const pr=(async()=>{let err;for(let i=0;i<3;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)));}}throw err;})();
+        const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)));}}throw err;})();
         htmlCache.set(url,pr);pr.catch(()=>htmlCache.delete(url));return pr;
       };
       const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
@@ -300,7 +300,7 @@
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
         const picked=qualifying.slice(0,20);
-        return {names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
+        return {names:picked.map(c=>c.name),distances:Object.fromEntries(picked.map(c=>[normName(c.name),c.distance])),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
@@ -321,6 +321,14 @@
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
         const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
+        const zeroBox=document.createElement('details');zeroBox.style.cssText='margin-top:22px;display:none';
+        const zeroSum=document.createElement('summary');zeroSum.textContent='حسابات بدون فيديوهات (0)';zeroSum.style.cssText='color:#ffb300;font-size:20px;font-weight:700;cursor:pointer;padding:8px 0';
+        const zeroGrid=document.createElement('div');zeroGrid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:10px';
+        zeroBox.append(zeroSum,zeroGrid);panel.appendChild(zeroBox);
+        const relevance=p=>(p.score||0)*100+Math.min(p.videoCount||0,50);
+        const sortGrids=()=>{const recs=[...performers.values()].sort((a,b)=>relevance(b)-relevance(a)||a.name.localeCompare(b.name));
+          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el)(p.videoCount===0?zeroGrid:grid).appendChild(el);});
+          const z=recs.filter(p=>p.videoCount===0).length;zeroSum.textContent='حسابات بدون فيديوهات ('+z+')';zeroBox.style.display=z?'':'none';};
         const cardEls=new Map();
         const renderCard=p=>{
           empty.remove();
@@ -328,7 +336,7 @@
           if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
             a.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
             a.innerHTML='<div class="rt-wrap" style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><div class="rt-ph" style="width:100%;aspect-ratio:16/10;align-items:center;justify-content:center;border-radius:9px;background:#2a2a2a;color:#ffb300;font-size:64px;font-weight:700"></div><div class="rt-cap" style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
-            cardEls.set(normName(p.name),a);grid.appendChild(a);}
+            cardEls.set(normName(p.name),a);(p.videoCount===0?zeroGrid:grid).appendChild(a);}
           a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';
           const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
           ph2.textContent=(p.name[0]||'?').toUpperCase();
@@ -336,12 +344,12 @@
           im.alt=p.name;im.style.width=(sheet?400:100)+'%';im.style.height=(sheet?400:100)+'%';
           if(p.thumb&&im.dataset.src!==p.thumb){im.dataset.src=p.thumb;im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=p.thumb;}
           wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
-          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':' — بيتحسب…');
+          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':' — بيتحسب…');sortGrids();
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0;
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
-          cached.forEach(p=>{const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+          cached.forEach(p=>{const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Similar-name variants: letter/digit/underscore added or removed.
         const variantNames=base=>{const out=new Set(),b=base;
           const add=v=>{if(v&&v.length>=2&&/^[A-Za-z0-9_.-]+$/.test(v)&&normName(v)!==normName(b))out.add(v);};
@@ -350,12 +358,11 @@
           if(b.length>3)add(b.slice(0,-1));
           add(b.replace(/_/g,''));add(b.replace(/([a-z])\1$/i,'$1'));add(b+b.slice(-1));
           return [...out].slice(0,8);};
-        const queue=[];
-        [...names].sort((a,b)=>normName(a).localeCompare(normName(b))).forEach(n=>{
-          queue.push({name:n,source:n,variant:false});
-          variantNames(n).forEach(v=>queue.push({name:v,source:n,variant:true}));
-        });
-        const totalQueue=queue.length;
+        const exactQueue=names.map(n=>({name:n,source:n,variant:false}));
+        const variantQueue=[];
+        names.forEach(n=>variantNames(n).forEach(v=>variantQueue.push({name:v,source:n,variant:true})));
+        const queue=[...exactQueue];let phase='الأسماء الأصلية';
+        const totalQueue=exactQueue.length+variantQueue.length;
         const worker=async()=>{
           while(queue.length){
             const item=queue.shift();const name=item.name;
@@ -388,7 +395,8 @@
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
-                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,score:0,aliases:new Set()});
+                  performers.get(nl).score=Math.max(performers.get(nl).score||0,(item.variant?0.55:1)*x.score-(picked.distances[normName(item.source)]||0)*0.15);
                   performers.get(nl).aliases.add(item.variant?('صيغة '+name+' ← '+item.source):name);
                   renderCard(performers.get(nl));
                   return x.name;
@@ -419,13 +427,17 @@
               }
             }catch(e){failed++;}
             done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
-            prog.textContent='اتفحص '+done+'/'+totalQueue+' اسم وصيغة — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب':'');
+            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+' — فاضل '+(totalQueue-done);
           }
         };
+        prog.textContent='المرحلة: الأسماء الأصلية — بندوّر…';
         await Promise.all(Array.from({length:4},()=>worker()));
-        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
+        phase='الصيغ القريبة';queue.push(...variantQueue);
+        prog.textContent='خلصنا الأسماء الأصلية، دلوقتي الصيغ القريبة — لقينا '+performers.size+' حساب';
+        await Promise.all(Array.from({length:4},()=>worker()));
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:[...p.aliases]}))));}catch(e){}
         prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
-        [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{renderCard(p);grid.appendChild(cardEls.get(normName(p.name)));});
+sortGrids();
         if(!performers.size)empty.textContent='ما لقيناش حسابات مطابقة في الموقع.';
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
