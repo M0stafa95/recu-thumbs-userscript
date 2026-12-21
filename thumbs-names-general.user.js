@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.52
+// @version      3.2.54
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -187,12 +187,13 @@
       const ORIGIN='https://recutrans.me';
       const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
       const htmlCache=new Map();
+      let lastReq=0;const throttle=async()=>{const wait=Math.max(0,lastReq+1000-Date.now());lastReq=Date.now()+wait;if(wait)await new Promise(r=>setTimeout(r,wait));};
       const fetchHtml=url=>{
         if(htmlCache.has(url))return htmlCache.get(url);
-        const once=()=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
+        const once=async()=>{await throttle();return new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
           onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
-          onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));
-        const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)));}}throw err;})();
+          onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));};
+        const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,err&&err.message==='security'?4000:1500*(i+1)));}}throw err;})();
         htmlCache.set(url,pr);pr.catch(()=>htmlCache.delete(url));return pr;
       };
       const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
@@ -324,9 +325,10 @@
         const visibleCount=()=>[...performers.values()].filter(p=>p.videoCount!==0).length;
         const relevance=p=>(p.score||0)*100+Math.min(p.videoCount||0,50);
         const sortGrids=()=>{const recs=[...performers.values()].sort((a,b)=>relevance(b)-relevance(a)||a.name.localeCompare(b.name));
-          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el){el.style.display=p.videoCount===0?'none':'block';grid.appendChild(el);}});};
+          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el){el.style.display=p.videoCount>0?'block':'none';grid.appendChild(el);}});};
         const cardEls=new Map();
         const renderCard=p=>{
+          if(!(p.videoCount>0)){const old=cardEls.get(normName(p.name));if(old){old.remove();cardEls.delete(normName(p.name));}return;}
           empty.remove();
           let a=cardEls.get(normName(p.name));
           if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
@@ -345,7 +347,7 @@
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0;
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
-          cached.forEach(p=>{const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+          cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Similar-name variants: letter/digit/underscore added or removed.
         const variantNames=base=>{const out=new Set(),b=base;
           const add=v=>{if(v&&v.length>=2&&/^[A-Za-z0-9_.-]+$/.test(v)&&normName(v)!==normName(b))out.add(v);};
@@ -391,7 +393,7 @@
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
-                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,score:0,aliases:new Set()});
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,score:0,aliases:new Set()});else if(x.thumb&&!performers.get(nl).thumb)performers.get(nl).thumb=x.thumb;
                   performers.get(nl).score=Math.max(performers.get(nl).score||0,(item.variant?0.55:1)*x.score-(picked.distances[normName(item.source)]||0)*0.15);
                   performers.get(nl).aliases.add(item.variant?('صيغة '+name+' ← '+item.source):name);
                   renderCard(performers.get(nl));
@@ -421,17 +423,34 @@
                     if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
                 }catch(e){failed++;}
               }
-            }catch(e){failed++;}
+            }catch(e){
+              // Fallback: one direct likes request only (no search) for exact names.
+              let recovered=false;
+              if(!item.variant){try{const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes');
+                const ld=new DOMParser().parseFromString(lh,'text/html');
+                const seen=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)seen.add(vm[1]);});
+                if(seen.size){const k=normName(name);const rec=performers.get(k)||{name,thumb:thumbOf(ld.body||ld.documentElement)||'',sheet:true,score:1,aliases:new Set([name])};
+                  rec.videoCount=seen.size;rec.counted=true;performers.set(k,rec);renderCard(rec);recovered=true;}
+              }catch(e2){}}
+              if(!recovered)failed++;
+            }
             done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
             prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+' — فاضل '+(totalQueue-done);
           }
         };
+        prog.textContent='بنجهّز جلسة الموقع…';
+        try{await fetchHtml(ORIGIN+'/');}catch(e){}
+        try{const known=JSON.parse(localStorage.getItem('rt-known-accounts')||'{}');
+          names.forEach(n=>{const k=normName(n),v=known[k];if(v&&v.videoCount>0&&!performers.has(k)){const rec={name:v.name||n,thumb:v.thumb||'',sheet:v.sheet,videoCount:v.videoCount,score:1,counted:true,aliases:new Set([n])};performers.set(k,rec);renderCard(rec);}});}catch(e){}
         prog.textContent='المرحلة: الأسماء الأصلية — بندوّر…';
-        await Promise.all(Array.from({length:4},()=>worker()));
+        await Promise.all(Array.from({length:1},()=>worker()));
         phase='الصيغ القريبة';queue.push(...variantQueue);
         prog.textContent='خلصنا الأسماء الأصلية، دلوقتي الصيغ القريبة — لقينا '+visibleCount()+' حساب';
-        await Promise.all(Array.from({length:4},()=>worker()));
-        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:[...p.aliases]}))));}catch(e){}
+        await Promise.all(Array.from({length:1},()=>worker()));
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:[...p.aliases]}))));}catch(e){}
+        try{const known=JSON.parse(localStorage.getItem('rt-known-accounts')||'{}');
+          performers.forEach((v,k)=>{if(v.videoCount>0)known[k]={name:v.name,thumb:v.thumb,sheet:v.sheet,videoCount:v.videoCount};});
+          localStorage.setItem('rt-known-accounts',JSON.stringify(known));}catch(e){}
         prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
 sortGrids();
         if(!performers.size)empty.textContent='ما لقيناش حسابات مطابقة في الموقع.';
