@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.24
+// @version      3.2.25
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -1430,35 +1430,47 @@
       const b=await canvasBlob(c);
       return b&&b.size>500?b:null;
     }
+    const bgUrls=el=>{try{const bg=getComputedStyle(el).backgroundImage||'';return [...bg.matchAll(/url\((['"]?)(.*?)\1\)/g)].map(m=>m[2]).filter(u=>u&&!/^data:/.test(u));}catch(e){return[];}};
+    const attrUrls=el=>{const out=[];if(!el||!el.getAttribute)return out;for(const a of el.attributes||[]){const v=a.value||'';if(v.length<8)continue;if(/^(src|poster|data-src|data-original|data-lazy|data-image|data-thumb|data-poster|data-bg|data-background)$/i.test(a.name)||(/data-/i.test(a.name)&&/\.(jpe?g|png|webp|avif)(\?|$)/i.test(v)))out.push(v.split(/\s+/)[0]);if(a.name==='srcset')out.push(v.split(',').pop().trim().split(/\s+/)[0]);}return out;};
     function sources(R){
-      const out=[];
-      document.querySelectorAll('video,img').forEach(el=>{
-        const r=el.getBoundingClientRect();
-        const ix=Math.min(R.R,r.right)-Math.max(R.L,r.left),iy=Math.min(R.B,r.bottom)-Math.max(R.T,r.top);
-        if(ix>20&&iy>20)out.push({el,r,score:ix*iy*(el.tagName==='VIDEO'?1.5:1)});
+      const out=[],seen=new Set();
+      const add=(el,bonus)=>{if(!el||seen.has(el))return;seen.add(el);const r=el.getBoundingClientRect();if(r.width<40||r.height<30)return;const ix=Math.min(R.R,r.right)-Math.max(R.L,r.left),iy=Math.min(R.B,r.bottom)-Math.max(R.T,r.top);if(ix>15&&iy>15){const cover=(ix*iy)/Math.max(1,(R.R-R.L)*(R.B-R.T));const sizePen=Math.min(3,(r.width*r.height)/Math.max(1,(R.R-R.L)*(R.B-R.T)));out.push({el,r,score:cover*100+(bonus||0)-sizePen});}};
+      document.querySelectorAll('video,img').forEach(el=>add(el,el.tagName==='VIDEO'?30:25));
+      document.querySelectorAll('a,div,span,li,figure,section,article').forEach(el=>{
+        const r=el.getBoundingClientRect();if(r.width<60||r.height<40||r.width>innerWidth*0.95)return;
+        if(bgUrls(el).length||attrUrls(el).length||el.querySelector('img,video')||(el.tagName==='A'&&/\/video\//.test(el.getAttribute('href')||'')))add(el,10);
       });
-      return out.sort((a,b)=>b.score-a.score);
+      return out.sort((a,b)=>b.score-a.score).slice(0,14);
+    }
+    async function ogImage(url){
+      try{const doc=await fetchDoc(url);const m=doc.querySelector('meta[property="og:image"],meta[name="twitter:image"],meta[property="og:image:secure_url"]');if(m&&m.content)return m.content;
+      const img=doc.querySelector('video[poster],img');return img?(img.getAttribute('poster')||img.getAttribute('src')):null;}catch(e){return null;}
     }
     async function captureCanvas(R){
       for(const {el,r} of sources(R)){
-        const fit=getComputedStyle(el).objectFit||'fill';
-        // 1) live video frame
+        const cs=getComputedStyle(el);
+        const fit=el.tagName==='IMG'||el.tagName==='VIDEO'?(cs.objectFit||'fill'):((cs.backgroundSize||'').includes('cover')?'cover':(cs.backgroundSize||'').includes('contain')?'contain':'fill');
         if(el.tagName==='VIDEO'&&el.videoWidth&&el.readyState>=2){
           const c=document.createElement('canvas');c.width=el.videoWidth;c.height=el.videoHeight;
           try{c.getContext('2d').drawImage(el,0,0);const bmp=await bitmapOf(await canvasBlob(c));const b=bmp&&await cropBitmap(bmp,R,r,fit);if(b)return b;}catch(e){}
         }
-        // 2) image/poster URL via fetch/GM (CORS-safe), crop region; fallback full image
-        const urls=[el.currentSrc,el.src,el.poster,el.getAttribute&&el.getAttribute('data-src')].filter(Boolean);
-        for(const url of [...new Set(urls)]){
-          const blob=await fetchBlob(url);
-          if(!blob)continue;
+        let urls=[];
+        let node=el;
+        for(let i=0;i<4&&node;i++,node=node.parentElement){urls.push(...attrUrls(node),...bgUrls(node));}
+        el.querySelectorAll&&el.querySelectorAll('img,video,source').forEach(d=>{urls.push(d.currentSrc,d.src,d.poster,...attrUrls(d),...bgUrls(d));});
+        urls=[...new Set(urls.filter(Boolean).map(u=>{try{return new URL(u,location.href).href;}catch(e){return null;}}).filter(Boolean))];
+        for(const url of urls){
+          const blob=await fetchBlob(url);if(!blob)continue;
           const bmp=await bitmapOf(blob);
           if(bmp){const b=await cropBitmap(bmp,R,r,fit);if(b)return b;}
-          if(blob.size>500)return blob; // full image fallback, never blank
+          if(blob.size>500)return blob;
         }
-        // 3) direct img canvas (same-origin)
-        if(el.tagName==='IMG'&&el.naturalWidth){
-          const b=await cropBitmap(el,R,r,fit);if(b)return b;
+        if(el.tagName==='IMG'&&el.naturalWidth){const b=await cropBitmap(el,R,r,fit);if(b)return b;}
+        // video link (card anchor or ancestor/descendant) -> og:image
+        const link=(el.closest&&el.closest('a[href*="/video/"]'))||(el.querySelector&&el.querySelector('a[href*="/video/"]'));
+        if(link){
+          const og=await ogImage(new URL(link.getAttribute('href'),location.href).href);
+          if(og){const blob=await fetchBlob(new URL(og,location.href).href);if(blob){const bmp=await bitmapOf(blob);if(bmp){const b=await cropBitmap(bmp,R,r,'cover');if(b)return b;}return blob;}}
         }
       }
       return null;
@@ -1507,7 +1519,7 @@
       bottom=makeStack('recu-actions-bottom');
       bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
       bottom.querySelector('.recu-down-btn').style.display='none'; // bottom RecuDown removed
-      bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'':'none';
+      bottom.querySelector('.recu-cam-btn').style.display=''; // Camera on performer pages too
       const a=anchorEl();
       if(isVideo()&&a){const r=a.getBoundingClientRect();
         if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';top.style.bottom='auto';top.style.display='flex';}
