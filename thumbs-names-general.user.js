@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.15
+// @version      3.2.16
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -923,12 +923,12 @@
       }
       update();
     })();
-    // Finalize any card stuck checking (hung fetch/image): after 60s mark done.
+    // Finalize any card stuck checking (hung fetch/image): after 20s mark done.
     setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
       if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
         if(card.dataset.sex==='pending')card.dataset.sex='unknown';
         const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent))b.textContent='no thumb'; } }
-      if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },60000);
+      if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },20000);
     return true;
   }
 
@@ -1173,7 +1173,7 @@
 
   // Checking badge + dim style for unchecked cards (shown, not hidden).
   const style = document.createElement('style');
-  // 3.2.13: no checking badge/dimming at start; counter still shows checking.
+  // 3.2.16: no checking badge/dimming, and no checking segment in counter.
   style.textContent = '.fc-checking{opacity:1!important}';
   document.documentElement.appendChild(style);
 
@@ -1196,18 +1196,16 @@
 
   function updateCounter() {
     if (!currentList.length) return;
-    let shown = 0, hidden = 0, checking = 0;
+    let shown = 0, hidden = 0;
     const seen=new Set();
     for (const item of currentList) {
       if(seen.has(item.name)) continue; seen.add(item.name);
       const sex = sexByName.get(item.name) || null;
-      if ((!sex || sex==='unknown' || item.el.dataset.thumb==='loading') && item.profile) checking++;
       if (enabled && sex && sex !== 'unknown' && !KEEP.has(sex)) hidden++; else shown++; // non-strict: checking/unknown count as shown
     }
     ensureButton().textContent =
       'Female+Couple: ' + (enabled ? 'ON' : 'OFF') +
-      ' • shown ' + shown + ' • hidden ' + hidden +
-      (checking ? ' • checking ' + checking : '');
+      ' • shown ' + shown + ' • hidden ' + hidden;
   }
   function scheduleCounter() {
     if (counterTimer) return;
@@ -1336,7 +1334,7 @@
   }).observe(document.documentElement, { childList: true, subtree: true });
   setInterval(hideTrending, 1000);
 
-  window.__rtResetFilter=()=>{ currentList=[]; queue.length=0; queued.clear(); if(button)button.textContent='Female+Couple: ON • checking…'; };
+  window.__rtResetFilter=()=>{ currentList=[]; queue.length=0; queued.clear(); if(button)button.textContent='Female+Couple: ON'; };
   function apply() {
     if (!document.body) return;
     hideTrending();
