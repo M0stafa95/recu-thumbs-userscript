@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.40
+// @version      3.2.41
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -507,6 +507,69 @@
     }
     function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
+    // Hide the site's own suggestion item whose text is exactly
+    // "request" (the native dropdown still shows it even though our
+    // own dropdown/popup already filter it out). A MutationObserver
+    // re-checks whenever the native list is rebuilt or re-labelled;
+    // if a hidden row is later reused for a real name it is restored.
+    (function hideNativeRequestSuggestion() {
+      const CONTAINERS = '.search-box-result, [class*="search-suggest" i], ' +
+        '[class*="performer-search" i], [class*="suggest" i], ' +
+        '[class*="autocomplete" i], [role="listbox"]';
+      const norm = (el) => clean(el && el.textContent)
+        .replace(/^[^\p{L}\p{N}_]+/u, '').replace(/[^\p{L}\p{N}_]+$/u, '')
+        .toLowerCase();
+      let queued = false;
+      function scan() {
+        queued = false;
+        try {
+          // Restore rows we hid that no longer say exactly "request".
+          for (const el of document.querySelectorAll('[data-rt-hidden-request]')) {
+            if (norm(el) !== 'request') {
+              el.removeAttribute('data-rt-hidden-request');
+              el.style.removeProperty('display');
+            }
+          }
+          for (const box of document.querySelectorAll(CONTAINERS)) {
+            if (box.id === 'rt-suggest' || box.tagName === 'INPUT') continue;
+            const candidates = [...box.querySelectorAll(
+              'li, a[href], [role="option"], div')];
+            // Shallowest exact match first: hide the row itself, not
+            // an inner span (which would leave a blank row behind).
+            candidates.sort((a, b) => {
+              let da = 0, db = 0;
+              for (let n = a; n && n !== box; n = n.parentElement) da++;
+              for (let n = b; n && n !== box; n = n.parentElement) db++;
+              return da - db;
+            });
+            for (const el of candidates) {
+              if (el.closest('#rt-suggest')) continue;
+              if (el.hasAttribute('data-rt-hidden-request')) continue;
+              if (el.parentElement && el.parentElement.closest('[data-rt-hidden-request]')) continue;
+              if (norm(el) === 'request') {
+                el.setAttribute('data-rt-hidden-request', '1');
+                el.style.setProperty('display', 'none', 'important');
+              }
+            }
+          }
+        } catch (e) {}
+      }
+      function schedule() {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(scan);
+      }
+      try {
+        new MutationObserver(schedule).observe(document.documentElement, {
+          childList: true, subtree: true, characterData: true
+        });
+      } catch (e) {}
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', schedule, { once: true });
+      }
+      schedule();
+    })();
+
     // Fail-safe reveal: NEVER hide body/page. Anti-flash only hides plain
     // performer list links, and always reveals within 1s or on any error.
     window.__rtReveal=function(){
@@ -795,7 +858,7 @@
     const out=[]; const seen=new Set();
     const re=/href\s*=\s*["'][^"']*\/performer\/([^/"'?#]+)\?[^"']*\bblock=performers\b[^"']*["']/gi;
     let m; while((m=re.exec(String(html||'')))){ let n=m[1]; try{n=decodeURIComponent(n);}catch(e){}
-      const k=n.toLowerCase(); if(!seen.has(k)){seen.add(k);out.push(n);} if(out.length>=(limit||8))break; }
+      const k=n.toLowerCase(); if(k!=='request'&&!seen.has(k)){seen.add(k);out.push(n);} if(out.length>=(limit||8))break; }
     return out;
   }
   function nameVariants(name, href) {
