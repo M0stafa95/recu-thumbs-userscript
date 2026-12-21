@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.18
+// @version      3.2.20
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -1398,6 +1398,60 @@
     let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(ensure,300);};
     new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
+  })();
+
+  // Recu Last Page Bubble (merged): performer/video pages.
+  (function(){
+    if(window.top!==window.self||window.__recuLastMerged)return; window.__recuLastMerged=true;
+    const performer=()=>{const a=location.pathname.replace(/^\/+|\/+$/g,'').split('/');if(a[0]==='performer'&&a[1])return decodeURIComponent(a[1]);if(a[1]==='video'&&a[0])return decodeURIComponent(a[0]);return'';};
+    const pageUrl=(name,n)=>location.origin+'/performer/'+encodeURIComponent(name)+'/latest'+(n>1?'/page/'+n:'');
+    const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
+    const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
+    const hasRecs=(doc,name)=>{const n=name.toLowerCase();return [...doc.querySelectorAll('a[href]')].some(a=>{const h=(a.getAttribute('href')||'').toLowerCase();return h.includes('/'+n+'/video/')||h.includes('/performer/'+n+'/video/');});};
+    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');};
+    async function findLast(name,status){
+      const key='recuLastPage:'+name.toLowerCase();
+      try{const c=sessionStorage.getItem(key);if(c)return +c;}catch(e){}
+      status('⏳ 1');
+      let doc=await fetchDoc(pageUrl(name,1));
+      let lo=Math.max(1,highest(doc,name));
+      // If pagination already exposes the last page, one confirm fetch settles it.
+      if(lo>1){status('⏳ '+lo);doc=await fetchDoc(pageUrl(name,lo));const h=highest(doc,name);if(h<=lo&&hasRecs(doc,name)){try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;}lo=Math.max(lo,h);}
+      // Exponential probe for first empty page, then binary search.
+      let step=1,hi=null;
+      while(lo<10000){
+        const probe=Math.min(10000,lo+step);status('⏳ '+probe);
+        let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,probe)),name);}catch(e){ok=false;}
+        if(ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}
+      }
+      if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,mid)),name);}catch(e){}if(ok)lo=mid;else hi=mid;}}
+      try{sessionStorage.setItem(key,String(lo));}catch(e){}
+      return lo;
+    }
+    const place=b=>{const d=document.getElementById('recudown-bubble');if(d&&d.style.display!=='none'){b.style.display='';b.style.top=(parseFloat(d.style.top||'12')+44)+'px';b.style.right=d.style.right||'24px';return;}const v=document.querySelector('video');if(v){const r=v.getBoundingClientRect();if(r.width>0&&r.bottom>0&&r.top<window.innerHeight){b.style.display='';b.style.top=Math.max(8,r.top+56)+'px';b.style.right=Math.max(8,window.innerWidth-r.right+12)+'px';return;}b.style.display='none';return;}b.style.display='';b.style.top='12px';b.style.right='24px';};
+    const ensure=()=>{if(!document.body)return;const name=performer();const old=document.getElementById('recudown-last-page-bubble');if(!name){old&&old.remove();return;}if(old){place(old);return;}
+      const b=document.createElement('button');b.id='recudown-last-page-bubble';b.type='button';b.textContent='⏭ Last Recent';b.title='Go to the last page of Recent recordings (/latest)';
+      b.style.cssText='position:fixed;z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;background:#dc2626;color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)';
+      let busy=false;b.onclick=async e=>{e.preventDefault();e.stopPropagation();if(busy)return;busy=true;const n=performer();try{const last=await findLast(n,s=>{b.textContent=s;});location.href=pageUrl(n,last);}catch(err){b.textContent='⚠ Error';busy=false;setTimeout(()=>{b.textContent='⏭ Last Recent';},2000);}};
+      document.body.appendChild(b);place(b);};
+    window.addEventListener('scroll',()=>{const b=document.getElementById('recudown-last-page-bubble');if(b)place(b);},{passive:true});
+    window.addEventListener('resize',()=>{const b=document.getElementById('recudown-last-page-bubble');if(b)place(b);});
+    let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(ensure,300);};
+    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
+  })();
+
+  // Fixed bottom-right button stack: RecuDown above Last Recent, no overlap on scroll.
+  (function(){
+    if(window.top!==window.self||window.__recuStackMerged)return;window.__recuStackMerged=true;
+    const ensure=()=>{if(!document.body)return;const down=document.getElementById('recudown-bubble'),last=document.getElementById('recudown-last-page-bubble');let box=document.getElementById('recu-button-stack');
+      if(!down&&!last){box&&box.remove();return;}
+      if(!box){box=document.createElement('div');box.id='recu-button-stack';box.style.cssText='position:fixed;right:24px;bottom:24px;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px';document.body.appendChild(box);}
+      [down,last].forEach(b=>{if(!b)return;b.style.position='static';b.style.display='';b.style.top='auto';b.style.right='auto';b.style.bottom='auto';box.appendChild(b);});
+    };
+    let t=null;const schedule=()=>{clearTimeout(t);t=setTimeout(ensure,100);};
+    new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
+    setInterval(ensure,1000);ensure();
   })();
 
   run();
