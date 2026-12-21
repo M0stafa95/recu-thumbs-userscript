@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.43
+// @version      3.2.44
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -196,10 +196,10 @@
           const els=[root,...root.querySelectorAll('img,source,[style*="background"],[data-src],[data-lazy],[data-thumb],[data-image]')];
           for(const el of els){
             let s='';
-            for(const at of ['src','data-src','data-lazy','data-thumb','data-image','data-original','poster']){
-              s=el.getAttribute&&el.getAttribute(at)||'';if(s&&!/^data:image\/(gif|svg)/i.test(s))break;s='';
+            for(const at of ['currentSrc','src','data-src','data-lazy','data-thumb','data-image','data-original','data-poster','data-preview','data-background','poster']){
+              s=(at==='currentSrc'?el.currentSrc:el.getAttribute&&el.getAttribute(at))||'';if(s&&!/^data:image\/(gif|svg)/i.test(s))break;s='';
             }
-            if(!s&&el.getAttribute){const ss=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';if(ss)s=ss.split(',')[0].trim().split(/\s+/)[0];}
+            if(!s&&el.getAttribute){const ss=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';if(ss)s=ss.split(',').pop().trim().split(/\s+/)[0];}
             if(!s&&el.getAttribute){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
             s=abs(s);if(s&&!/recu-og|logo|placeholder|blank/i.test(s))return s;
           }
@@ -276,7 +276,7 @@
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
-          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a)};
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a)};
           cand.qualifies=cand.visible&&!cand.trap&&
             cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
@@ -294,7 +294,7 @@
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
         const picked=qualifying.slice(0,20);
-        return {names:picked.map(c=>c.name),total:all.length,
+        return {names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
@@ -329,12 +329,18 @@
                 const nl=normName(n);
                 if(!local.has(nl))local.set(nl,{name:n,thumb:thumbOf(a),score:nameSimilarity(n,name)});
               });
+              if(!local.size){
+                try{const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes');
+                  if(/\/video\//.test(lh)||new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i').test(lh))
+                    local.set(normName(name),{name,thumb:picked.thumbs[normName(name)]||'',score:1});
+                }catch(e){}
+              }
               const found=[...local.values()]
                 .sort((x,y)=>y.score-x.score).slice(0,4)
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
-                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb,aliases:new Set()});
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',aliases:new Set()});
                   performers.get(nl).aliases.add(name);
                   return x.name;
                 });
