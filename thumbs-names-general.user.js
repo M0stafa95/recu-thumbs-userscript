@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.44
+// @version      3.2.45
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -379,13 +379,18 @@
         [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
           const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
           a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+          const wrap=document.createElement('div');
+          wrap.style.cssText='position:relative;width:96px;height:60px;flex:0 0 96px;overflow:hidden;border-radius:5px;background:#222;display:'+(p.thumb?'block':'none');
           const im=document.createElement('img');im.loading='lazy';im.alt=p.name;im.referrerPolicy='no-referrer';
-          im.style.cssText='width:96px;height:60px;flex:0 0 96px;object-fit:cover;object-position:top left;border-radius:5px;background:#222';
-          if(p.thumb)im.src=p.thumb;else im.style.display='none';
+          // Contact-sheet thumbs: scale 4x inside overflow-hidden wrap so only first frame shows (one model image).
+          im.style.cssText='position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block';
+          im.onload=()=>{if(im.naturalWidth&&im.naturalWidth<640){im.style.width='100%';im.style.height='100%';}};
+          if(p.thumb)im.src=p.thumb;
+          wrap.appendChild(im);
           const ph2=document.createElement('div');ph2.textContent=(p.name[0]||'?').toUpperCase();
           ph2.style.cssText='width:96px;height:60px;flex:0 0 96px;display:'+(p.thumb?'none':'flex')+';align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700';
-          im.onerror=()=>{im.style.display='none';ph2.style.display='flex';};
-          a.append(im,ph2);
+          im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};
+          a.append(wrap,ph2);
           const sp=document.createElement('span');sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':'');a.appendChild(sp);panel.appendChild(a);
         });
         if(!performers.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات مطابقة في الموقع.';panel.appendChild(d);}
