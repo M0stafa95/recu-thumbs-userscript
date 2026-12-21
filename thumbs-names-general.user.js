@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.36
+// @version      3.2.37
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -218,14 +218,15 @@
         return !!(el.getClientRects&&el.getClientRects().length);
       };
       const cardMeta=a=>{
-        let distance=null,gender='';
+        let distance=null,gender='',trap=false;
         const readText=text=>{
           const t=String(text||'').toLowerCase();
+          if(/\btrap\b/.test(t))trap=true;
           if(!gender){
-            if(/\b(female|woman|women|girl)\b/.test(t))gender='female';
-            else if(/\bcouple\b/.test(t))gender='couple';
-            else if(/\b(trans|transgender)\b/.test(t))gender='trans';
-            else if(/\b(male|man|men|boy)\b/.test(t))gender='male';
+            if(/♀|\b(female|woman|women|girl|femme)\b|gender[-_ ]?f\b|sex[-_ ]?f\b/.test(t))gender='female';
+            else if(/⚥|👫|💑|\bcouple\b|gender[-_ ]?c\b/.test(t))gender='couple';
+            else if(/⚧|\b(trans|transgender)\b/.test(t))gender='trans';
+            else if(/♂|\b(male|man|men|boy)\b|gender[-_ ]?m\b|sex[-_ ]?m\b/.test(t))gender='male';
           }
           if(distance===null){
             const dm=t.match(/(?:distance\s*[:=]?\s*)?\b(0\.\d{2,3}|1\.\d{2,3})\b/);
@@ -233,7 +234,8 @@
           }
         };
         readText([a.getAttribute('href'),a.getAttribute('title'),a.getAttribute('aria-label'),
-          a.dataset&&a.dataset.distance,a.dataset&&a.dataset.gender].join(' '));
+          a.className,a.dataset&&a.dataset.distance,a.dataset&&a.dataset.gender,
+          a.dataset&&a.dataset.sex,a.dataset&&a.dataset.category].join(' '));
         let node=a;
         for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
           if(depth>0){
@@ -245,13 +247,15 @@
             if(names.size>1)break; // container spans multiple results: meta would be ambiguous
           }
           let extra='';
-          node.querySelectorAll&&node.querySelectorAll('[title],[aria-label],[alt]').forEach(x=>{
-            extra+=' '+(x.getAttribute('title')||'')+' '+(x.getAttribute('aria-label')||'')+' '+(x.getAttribute('alt')||'');
+          node.querySelectorAll&&node.querySelectorAll('[title],[aria-label],[alt],svg,img,i,span').forEach(x=>{
+            extra+=' '+(x.getAttribute&&x.getAttribute('title')||'')+' '+(x.getAttribute&&x.getAttribute('aria-label')||'')+
+              ' '+(x.getAttribute&&x.getAttribute('alt')||'')+' '+(typeof x.className==='string'?x.className:'')+
+              ' '+(x.getAttribute&&x.getAttribute('src')||'')+' '+(x.dataset?Object.values(x.dataset).join(' '):'');
           });
           readText((node.innerText||node.textContent||'')+' '+extra);
           if(distance!==null&&gender)break;
         }
-        return {distance,gender};
+        return {distance,gender,trap};
       };
       const resultCandidates=()=>{
         const byName=new Map();
@@ -260,9 +264,9 @@
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
-          const cand={name:n,distance:meta.distance,gender:meta.gender,visible:isVisible(a)};
-          cand.qualifies=cand.visible&&cand.distance!==null&&cand.distance<=0.85&&
-            (cand.gender==='female'||cand.gender==='couple');
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a)};
+          cand.qualifies=cand.visible&&!cand.trap&&cand.distance!==null&&cand.distance<=0.85&&
+            cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
           if(!old||(cand.qualifies&&!old.qualifies)||
              (cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
@@ -288,7 +292,7 @@
         const title=document.createElement('b');title.textContent='كل أسمائها وفيديوهاتها';title.style.color='#ffb300';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
         close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
-        const prog=document.createElement('div');prog.textContent='بدوّر بالأسماء القريبة من '+picked.anchor+': '+names.join('، ')+' — استبعدنا '+picked.excluded+' نتيجة (مسافة أكبر من 0.85 أو مش female/couple أو اسم بعيد أو مخفية)';panel.appendChild(prog);
+        const prog=document.createElement('div');prog.textContent='بدوّر بالأسماء القريبة من '+picked.anchor+': '+names.join('، ')+' — استبعدنا '+picked.excluded+' نتيجة (مسافة أكبر من 0.85 أو male/trans/trap أو اسم بعيد أو مخفية)';panel.appendChild(prog);
         document.body.appendChild(panel);
         const performers=new Map(), videos=new Map(), excludedAccounts=new Set();let done=0,failed=0;
         const queue=[...names];
