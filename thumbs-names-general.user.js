@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.38
+// @version      3.2.39
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -271,6 +271,12 @@
           if(!old||(cand.qualifies&&!old.qualifies)||
              (cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
         });
+        // On a model/person page the current model may not be a /models/ link;
+        // seed it so collect also searches her own name plus the similar ones.
+        const cur=location.pathname.match(/^\/models\/[^/]+\/([^/?#]+)/);
+        if(cur){let cn;try{cn=decodeURIComponent(cur[1]);}catch(e){cn=cur[1];}
+          if(/^[A-Za-z0-9_.-]{2,45}$/.test(cn)&&!byName.has(normName(cn)))
+            byName.set(normName(cn),{name:cn,distance:0,gender:null,trap:false,visible:true,qualifies:true});}
         const all=[...byName.values()];
         const qualifying=all.filter(c=>c.qualifies).sort((x,y)=>x.distance-y.distance);
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
@@ -359,7 +365,7 @@
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
       const mount=()=>{
-        if(!/^\/jobs\//.test(location.pathname)||document.getElementById('rt-collect-all')||!document.body)return;
+        if(!(/^\/(jobs|models)\//.test(location.pathname))||document.getElementById('rt-collect-all')||!document.body)return;
         const btn=document.createElement('button');btn.id='rt-collect-all';btn.type='button';
         btn.textContent='اجمع كل أسمائها وحساباتها';
         btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
