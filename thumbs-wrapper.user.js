@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.2.0
+// @version      1.3.0
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -14,6 +14,7 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // ==/UserScript==
 
@@ -36,6 +37,7 @@
       return;
     }
   }
+  try { unsafeWindow.__rtGM = { set: GM_setValue, get: GM_getValue, del: GM_deleteValue, xhr: GM_xmlhttpRequest }; } catch (e) {}
   var url = 'https://raw.githubusercontent.com/M0stafa95/recu-thumbs-userscript/main/thumbs-names-general.user.js?t=' + Date.now();
   GM_xmlhttpRequest({
     method: 'GET',
