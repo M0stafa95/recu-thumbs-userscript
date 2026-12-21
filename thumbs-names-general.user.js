@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.54
+// @version      3.2.55
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -187,12 +187,33 @@
       const ORIGIN='https://recutrans.me';
       const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
       const htmlCache=new Map();
-      let lastReq=0;const throttle=async()=>{const wait=Math.max(0,lastReq+1000-Date.now());lastReq=Date.now()+wait;if(wait)await new Promise(r=>setTimeout(r,wait));};
+      let lastReq=0,lastErr='';const throttle=async()=>{const wait=Math.max(0,lastReq+1000-Date.now());lastReq=Date.now()+wait;if(wait)await new Promise(r=>setTimeout(r,wait));};
+      // Primary: postMessage bridge to wrapper sandbox (primitives only).
+      // Fallbacks: direct GM bridge, then plain fetch. Log last status.
+      const viaBridge=url=>new Promise((resolve,reject)=>{
+        const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
+        const to=setTimeout(()=>{cleanup();reject(new Error('bridge-timeout'));},25000);
+        const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
+        const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
+          if(d.ok)resolve(String(d.text||''));else reject(new Error((d.err||'http')+' '+d.status));};
+        window.addEventListener('message',onMsg);
+        window.postMessage({__rtReq:1,id,url,timeout:20000},'*');
+      });
+      const viaGm=url=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,anonymous:false,
+        onload:r=>{if(r.status>=200&&r.status<400)resolve(String(r.responseText||''));else reject(new Error('http '+r.status));},
+        onerror:r=>reject(new Error('network '+((r&&r.status)||0))),ontimeout:()=>reject(new Error('timeout'))}));
+      const viaFetch=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('fetch http '+r.status);return r.text();};
       const fetchHtml=url=>{
         if(htmlCache.has(url))return htmlCache.get(url);
-        const once=async()=>{await throttle();return new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
-          onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
-          onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));};
+        const once=async()=>{await throttle();let err;
+          for(const fn of [viaBridge,viaGm,viaFetch]){
+            try{const h=await fn(url);
+              if(/Security Check|Verifying your connection/i.test(h))throw new Error('security');
+              if(!h)throw new Error('empty');
+              lastErr='';return h;
+            }catch(e){err=e;lastErr=String(e&&e.message||e);console.warn('[rt-collect]',url,lastErr);}
+          }
+          throw err;};
         const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,err&&err.message==='security'?4000:1500*(i+1)));}}throw err;})();
         htmlCache.set(url,pr);pr.catch(()=>htmlCache.delete(url));return pr;
       };
@@ -435,7 +456,7 @@
               if(!recovered)failed++;
             }
             done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
-            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+' — فاضل '+(totalQueue-done);
+            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+(lastErr?' — آخر خطأ: '+lastErr:'')+' — فاضل '+(totalQueue-done);
           }
         };
         prog.textContent='بنجهّز جلسة الموقع…';
@@ -451,7 +472,7 @@
         try{const known=JSON.parse(localStorage.getItem('rt-known-accounts')||'{}');
           performers.forEach((v,k)=>{if(v.videoCount>0)known[k]={name:v.name,thumb:v.thumb,sheet:v.sheet,videoCount:v.videoCount};});
           localStorage.setItem('rt-known-accounts',JSON.stringify(known));}catch(e){}
-        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':' (ممكن تحقق موقع)'):'');
 sortGrids();
         if(!performers.size)empty.textContent='ما لقيناش حسابات مطابقة في الموقع.';
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';

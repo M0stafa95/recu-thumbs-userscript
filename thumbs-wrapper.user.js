@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.4.1
+// @version      1.5.0
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
@@ -34,6 +34,28 @@
     }
   }
   try { unsafeWindow.__rtGM = { set: GM_setValue, get: GM_getValue, del: GM_deleteValue, xhr: GM_xmlhttpRequest }; } catch (e) {}
+  // postMessage bridge: main script is eval'd in page context, so passing
+  // page-realm callbacks into GM_xmlhttpRequest can fail silently.
+  // Only primitives cross here; GM call + callbacks stay in sandbox.
+  try {
+    unsafeWindow.addEventListener('message', function (ev) {
+      var d = ev.data;
+      if (!d || d.__rtReq !== 1 || !d.id || !d.url) return;
+      var reply = function (ok, status, text, err) {
+        try { unsafeWindow.postMessage({ __rtRes: 1, id: d.id, ok: ok, status: status || 0, text: text || '', err: err || '' }, '*'); } catch (e) {}
+      };
+      try {
+        GM_xmlhttpRequest({
+          method: 'GET', url: String(d.url), timeout: d.timeout || 20000,
+          anonymous: false,
+          onload: function (r) { reply(r.status >= 200 && r.status < 400, r.status, r.responseText || '', ''); },
+          onerror: function (r) { reply(false, (r && r.status) || 0, '', 'network'); },
+          ontimeout: function () { reply(false, 0, '', 'timeout'); },
+          onabort: function () { reply(false, 0, '', 'abort'); }
+        });
+      } catch (e) { reply(false, 0, '', String(e && e.message || e)); }
+    });
+  } catch (e) {}
   var url = 'https://raw.githubusercontent.com/M0stafa95/recu-thumbs-userscript/main/thumbs-names-general.user.js?t=' + Date.now();
   GM_xmlhttpRequest({
     method: 'GET',
