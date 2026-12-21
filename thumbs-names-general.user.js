@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.17
+// @version      3.2.18
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -1383,13 +1383,18 @@
   // Send to RecuDownloader (merged): video pages only.
   (function(){
     if(window.top!==window.self||window.__recuDownMerged)return; window.__recuDownMerged=true;
-    const isVideo=()=>/\/video\/[^/]+/.test(location.pathname)||new URLSearchParams(location.search).has('video')||!!document.querySelector('video');
+    const isVideo=()=>/\/video\/[^/]+/.test(location.pathname)||new URLSearchParams(location.search).has('video');
     const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
     const norm=raw=>{const a=raw.trim().split(':').map(Number);if(a.some(isNaN))return'';if(a.length===2)return'00:'+String(a[0]).padStart(2,'0')+':'+String(a[1]).padStart(2,'0');if(a.length===3)return a.map(v=>String(v).padStart(2,'0')).join(':');return'';};
     const duration=()=>{const v=document.querySelector('video');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();if(/^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(t)){const n=norm(t);if(n&&n!=='00:00:00')return n;}}return'';};
-    const toast=msg=>{let t=document.getElementById('recudown-toast');if(!t){t=document.createElement('div');t.id='recudown-toast';t.style.cssText='position:fixed;right:24px;bottom:84px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#1f6feb;color:#fff;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',1800);};
+    const anchor=()=>{const v=document.querySelector('video');if(v)return v;for(const el of document.querySelectorAll('button,a,div,span')){if(/^\s*play video\s*$/i.test(el.textContent||'')){let p=el;for(let i=0;i<6&&p;i++){const r=p.getBoundingClientRect();if(r.width>400&&r.height>200)return p;p=p.parentElement;}}}let best=null,bw=400;for(const img of document.querySelectorAll('img')){const r=img.getBoundingClientRect();if(r.width>bw&&r.height>200){best=img;bw=r.width;}}return best;};
+    const place=b=>{const v=anchor();if(!v){b.style.display='';b.style.top='12px';b.style.right='24px';return;}const r=v.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=0||r.top>=window.innerHeight){b.style.display='none';return;}b.style.display='';b.style.top=Math.max(8,r.top+12)+'px';b.style.right=Math.max(8,window.innerWidth-r.right+12)+'px';};
+    const toast=msg=>{let t=document.getElementById('recudown-toast');if(!t){t=document.createElement('div');t.id='recudown-toast';t.style.cssText='position:fixed;right:24px;top:64px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#1f6feb;color:#fff;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}const b=document.getElementById('recudown-bubble');if(b&&b.style.display!=='none'){t.style.top=(parseFloat(b.style.top||'12')+44)+'px';t.style.right=b.style.right;}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',1800);};
+    // No duplicate guard: the same URL may be sent repeatedly for more clips.
     const send=()=>{const d=duration();const a=document.createElement('a');a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'');a.style.display='none';document.body.appendChild(a);a.click();a.remove();toast(d?'Sent ('+d+') to RecuDownloader!':'Sent to RecuDownloader!');};
-    const ensure=()=>{if(!document.body)return;const old=document.getElementById('recudown-bubble');if(!isVideo()){old&&old.remove();return;}if(old)return;const b=document.createElement('button');b.id='recudown-bubble';b.type='button';b.textContent='⬇ RecuDown';b.title='Send this video to RecuDownloader';b.style.cssText='position:fixed;right:24px;bottom:24px;z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;background:#1f6feb;color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)';b.onclick=e=>{e.preventDefault();e.stopPropagation();send();};document.body.appendChild(b);};
+    const ensure=()=>{if(!document.body)return;const old=document.getElementById('recudown-bubble');if(!isVideo()){old&&old.remove();return;}if(old){place(old);return;}const b=document.createElement('button');b.id='recudown-bubble';b.type='button';b.textContent='⬇ RecuDown';b.title='Send this video to RecuDownloader';b.style.cssText='position:fixed;z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;background:#1f6feb;color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)';b.onclick=e=>{e.preventDefault();e.stopPropagation();send();};document.body.appendChild(b);place(b);};
+    window.addEventListener('scroll',()=>{const b=document.getElementById('recudown-bubble');if(b)place(b);},{passive:true});
+    window.addEventListener('resize',()=>{const b=document.getElementById('recudown-bubble');if(b)place(b);});
     let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(ensure,300);};
     new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
