@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.22
+// @version      3.2.23
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://recu.me/*
 // @match        *://*.recu.me/*
@@ -216,8 +216,7 @@
         : document.querySelector('input[type="search"], input[placeholder*="search" i]');
       if (!input || !isSearchInput(input)) return null;
       const lr = list.getBoundingClientRect(), ir = input.getBoundingClientRect();
-      if (lr.height && Math.abs(lr.top - ir.bottom) > 80 &&
-          Math.abs(lr.left - ir.left) > 200) return null;
+      if (lr.height && (lr.top < ir.top - 20 || lr.top - ir.bottom > 300)) return null;
       let name = '';
       const a = item.closest('a[href]') || item.querySelector('a[href]');
       if (a) {
@@ -257,6 +256,7 @@
     }
     // mousedown first so the input never blurs (blur is what hides the list);
     // click as backstop for items that only react there.
+    document.addEventListener('pointerdown', onPick, true);
     document.addEventListener('mousedown', onPick, true);
     document.addEventListener('click', onPick, true);
   })();
@@ -1411,14 +1411,7 @@
         const x=Math.max(0,(R.L-r.left)*kx),y=Math.max(0,(R.T-r.top)*ky),w=Math.min(v.videoWidth-x,(R.R-R.L)*kx),h=Math.min(v.videoHeight-y,(R.B-R.T)*ky);
         if(w>10&&h>10){const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);try{c.getContext('2d').drawImage(v,x,y,w,h,0,0,c.width,c.height);const b=await canvasBlob(c);if(b&&b.size>500)return b;}catch(e){}}
       }
-      // Screen-capture fallback for tainted/DRM video.
-      const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false,preferCurrentTab:true});
-      try{const sv=document.createElement('video');sv.muted=true;sv.srcObject=stream;await sv.play();await new Promise(r=>setTimeout(r,400));
-        const kx=sv.videoWidth/innerWidth,ky=sv.videoHeight/innerHeight,c=document.createElement('canvas');
-        c.width=Math.round((R.R-R.L)*kx);c.height=Math.round((R.B-R.T)*ky);
-        c.getContext('2d').drawImage(sv,R.L*kx,R.T*ky,c.width,c.height,0,0,c.width,c.height);
-        return await canvasBlob(c);
-      }finally{stream.getTracks().forEach(t=>t.stop());}
+      return null; // canvas only, never screen-share prompt
     }
     async function camera(full){
       let R;
@@ -1429,9 +1422,10 @@
         if(!blob||blob.size<500)return toast('الصورة فاضية');
         let copied=false;
         try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob.type==='image/png'?blob:await createImageBitmap(blob).then(async bmp=>{const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);return new Promise(r=>c.toBlob(r,'image/png'));})})]);copied=true;}catch(e){}
+        try{if(typeof GM_setValue==='function'){const fr=new FileReader();fr.onload=()=>{try{GM_setValue('fcf_frame',String(fr.result).split(',')[1]);}catch(e){}};fr.readAsDataURL(blob);}}catch(e){}
         window.open('https://camgirlfinder.net/search','_blank');
         toast(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة');
-      }catch(e){toast('لازم تسمح بمشاركة الشاشة');}
+      }catch(e){toast('مقدرتش ألقط الفريم — شغّل الفيديو وجرّب تاني');}
     }
     function makeBtn(cls,text,bg,title,action){
       const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.title=title;
@@ -1461,7 +1455,7 @@
       if(!show){top&&top.remove();bottom&&bottom.remove();return;}
       bottom=makeStack('recu-actions-bottom');
       bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
-      bottom.querySelector('.recu-down-btn').style.display=isVideo()?'':'none';
+      bottom.querySelector('.recu-down-btn').style.display='none'; // bottom RecuDown removed
       bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'':'none';
       const a=anchorEl();
       if(isVideo()&&a){const r=a.getBoundingClientRect();
