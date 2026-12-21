@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.51
+// @version      3.2.52
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -321,14 +321,10 @@
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
         const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
-        const zeroBox=document.createElement('details');zeroBox.style.cssText='margin-top:22px;display:none';
-        const zeroSum=document.createElement('summary');zeroSum.textContent='حسابات بدون فيديوهات (0)';zeroSum.style.cssText='color:#ffb300;font-size:20px;font-weight:700;cursor:pointer;padding:8px 0';
-        const zeroGrid=document.createElement('div');zeroGrid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:10px';
-        zeroBox.append(zeroSum,zeroGrid);panel.appendChild(zeroBox);
+        const visibleCount=()=>[...performers.values()].filter(p=>p.videoCount!==0).length;
         const relevance=p=>(p.score||0)*100+Math.min(p.videoCount||0,50);
         const sortGrids=()=>{const recs=[...performers.values()].sort((a,b)=>relevance(b)-relevance(a)||a.name.localeCompare(b.name));
-          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el)(p.videoCount===0?zeroGrid:grid).appendChild(el);});
-          const z=recs.filter(p=>p.videoCount===0).length;zeroSum.textContent='حسابات بدون فيديوهات ('+z+')';zeroBox.style.display=z?'':'none';};
+          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el){el.style.display=p.videoCount===0?'none':'block';grid.appendChild(el);}});};
         const cardEls=new Map();
         const renderCard=p=>{
           empty.remove();
@@ -336,7 +332,7 @@
           if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
             a.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
             a.innerHTML='<div class="rt-wrap" style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><div class="rt-ph" style="width:100%;aspect-ratio:16/10;align-items:center;justify-content:center;border-radius:9px;background:#2a2a2a;color:#ffb300;font-size:64px;font-weight:700"></div><div class="rt-cap" style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
-            cardEls.set(normName(p.name),a);(p.videoCount===0?zeroGrid:grid).appendChild(a);}
+            cardEls.set(normName(p.name),a);grid.appendChild(a);}
           a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';
           const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
           ph2.textContent=(p.name[0]||'?').toUpperCase();
@@ -427,16 +423,16 @@
               }
             }catch(e){failed++;}
             done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
-            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+' — فاضل '+(totalQueue-done);
+            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+' — فاضل '+(totalQueue-done);
           }
         };
         prog.textContent='المرحلة: الأسماء الأصلية — بندوّر…';
         await Promise.all(Array.from({length:4},()=>worker()));
         phase='الصيغ القريبة';queue.push(...variantQueue);
-        prog.textContent='خلصنا الأسماء الأصلية، دلوقتي الصيغ القريبة — لقينا '+performers.size+' حساب';
+        prog.textContent='خلصنا الأسماء الأصلية، دلوقتي الصيغ القريبة — لقينا '+visibleCount()+' حساب';
         await Promise.all(Array.from({length:4},()=>worker()));
         try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:[...p.aliases]}))));}catch(e){}
-        prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
 sortGrids();
         if(!performers.size)empty.textContent='ما لقيناش حسابات مطابقة في الموقع.';
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
