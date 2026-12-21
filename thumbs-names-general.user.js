@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.41
+// @version      3.2.42
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -190,10 +190,22 @@
         onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
         onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));
       const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
-      const thumbOf=a=>{const el=a.querySelector('img,[style*="background"]')||(a.parentElement&&a.parentElement.querySelector('img,[style*="background"]'));
-        if(!el)return '';let s=el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||'';
-        if(!s){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
-        s=abs(s);return /recu-og|logo/i.test(s)?'':s;};
+      const thumbOf=a=>{
+        const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+        for(const root of roots){
+          const els=[root,...root.querySelectorAll('img,source,[style*="background"],[data-src],[data-lazy],[data-thumb],[data-image]')];
+          for(const el of els){
+            let s='';
+            for(const at of ['src','data-src','data-lazy','data-thumb','data-image','data-original','poster']){
+              s=el.getAttribute&&el.getAttribute(at)||'';if(s&&!/^data:image\/(gif|svg)/i.test(s))break;s='';
+            }
+            if(!s&&el.getAttribute){const ss=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';if(ss)s=ss.split(',')[0].trim().split(/\s+/)[0];}
+            if(!s&&el.getAttribute){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
+            s=abs(s);if(s&&!/recu-og|logo|placeholder|blank/i.test(s))return s;
+          }
+        }
+        return '';
+      };
       const normName=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
       const editDist=(a,b)=>{
         const dp=Array.from({length:b.length+1},(_,i)=>i);
@@ -344,7 +356,10 @@
                     const th=thumbOf(a)||thumbOf(card);
                     if(th&&views>=bestViews){bestViews=views;bestThumb=th;}
                   });
-                  if(rec){rec.videoCount=seen.size;if(bestThumb)rec.thumb=bestThumb;rec.counted=true;}
+                  if(rec){rec.videoCount=seen.size;
+                    if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
+                    if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
+                    if(bestThumb)rec.thumb=bestThumb;rec.counted=true;}
                 }catch(e){failed++;}
               }
             }catch(e){failed++;}
@@ -357,8 +372,14 @@
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
         [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
           const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
-          a.style.cssText='display:flex;align-items:center;gap:9px;padding:6px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
-          if(p.thumb){const im=document.createElement('img');im.src=p.thumb;im.loading='lazy';im.alt='';im.style.cssText='width:64px;height:40px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
+          a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+          const im=document.createElement('img');im.loading='lazy';im.alt=p.name;im.referrerPolicy='no-referrer';
+          im.style.cssText='width:96px;height:60px;flex:0 0 96px;object-fit:cover;object-position:top left;border-radius:5px;background:#222';
+          if(p.thumb)im.src=p.thumb;else im.style.display='none';
+          const ph2=document.createElement('div');ph2.textContent=(p.name[0]||'?').toUpperCase();
+          ph2.style.cssText='width:96px;height:60px;flex:0 0 96px;display:'+(p.thumb?'none':'flex')+';align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700';
+          im.onerror=()=>{im.style.display='none';ph2.style.display='flex';};
+          a.append(im,ph2);
           const sp=document.createElement('span');sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':'');a.appendChild(sp);panel.appendChild(a);
         });
         if(!performers.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات مطابقة في الموقع.';panel.appendChild(d);}
