@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.35
+// @version      3.2.36
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -194,19 +194,92 @@
         if(!el)return '';let s=el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||'';
         if(!s){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
         s=abs(s);return /recu-og|logo/i.test(s)?'':s;};
-      const resultNames=()=>{
-        const seen=new Map();
+      const normName=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      const editDist=(a,b)=>{
+        const dp=Array.from({length:b.length+1},(_,i)=>i);
+        for(let i=1;i<=a.length;i++){let prev=dp[0];dp[0]=i;
+          for(let j=1;j<=b.length;j++){const tmp=dp[j];dp[j]=Math.min(dp[j]+1,dp[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=tmp;}}
+        return dp[b.length];
+      };
+      const nameSimilarity=(a,b)=>{
+        a=normName(a);b=normName(b);if(!a||!b)return 0;if(a===b)return 1;
+        return 1-editDist(a,b)/Math.max(a.length,b.length);
+      };
+      const closeName=(a,b)=>{
+        const x=normName(a),y=normName(b);if(!x||!y)return false;if(x===y)return true;
+        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+        return nameSimilarity(x,y)>=0.70;
+      };
+      const isVisible=el=>{
+        for(let n=el;n&&n!==document.body;n=n.parentElement){
+          const cs=getComputedStyle(n);
+          if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)===0)return false;
+        }
+        return !!(el.getClientRects&&el.getClientRects().length);
+      };
+      const cardMeta=a=>{
+        let distance=null,gender='';
+        const readText=text=>{
+          const t=String(text||'').toLowerCase();
+          if(!gender){
+            if(/\b(female|woman|women|girl)\b/.test(t))gender='female';
+            else if(/\bcouple\b/.test(t))gender='couple';
+            else if(/\b(trans|transgender)\b/.test(t))gender='trans';
+            else if(/\b(male|man|men|boy)\b/.test(t))gender='male';
+          }
+          if(distance===null){
+            const dm=t.match(/(?:distance\s*[:=]?\s*)?\b(0\.\d{2,3}|1\.\d{2,3})\b/);
+            if(dm)distance=parseFloat(dm[1]);
+          }
+        };
+        readText([a.getAttribute('href'),a.getAttribute('title'),a.getAttribute('aria-label'),
+          a.dataset&&a.dataset.distance,a.dataset&&a.dataset.gender].join(' '));
+        let node=a;
+        for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
+          if(depth>0){
+            const names=new Set();
+            node.querySelectorAll('a[href*="/models/"]').forEach(x=>{
+              const mm=(x.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+              if(mm)names.add(mm[1].toLowerCase());
+            });
+            if(names.size>1)break; // container spans multiple results: meta would be ambiguous
+          }
+          let extra='';
+          node.querySelectorAll&&node.querySelectorAll('[title],[aria-label],[alt]').forEach(x=>{
+            extra+=' '+(x.getAttribute('title')||'')+' '+(x.getAttribute('aria-label')||'')+' '+(x.getAttribute('alt')||'');
+          });
+          readText((node.innerText||node.textContent||'')+' '+extra);
+          if(distance!==null&&gender)break;
+        }
+        return {distance,gender};
+      };
+      const resultCandidates=()=>{
+        const byName=new Map();
         document.querySelectorAll('a[href*="/models/"]').forEach(a=>{
           const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);if(!m)return;
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
-          if(/^[A-Za-z0-9_.-]{2,45}$/.test(n)&&!seen.has(n.toLowerCase()))seen.set(n.toLowerCase(),n);
+          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
+          const meta=cardMeta(a);
+          const cand={name:n,distance:meta.distance,gender:meta.gender,visible:isVisible(a)};
+          cand.qualifies=cand.visible&&cand.distance!==null&&cand.distance<=0.85&&
+            (cand.gender==='female'||cand.gender==='couple');
+          const key=normName(n),old=byName.get(key);
+          if(!old||(cand.qualifies&&!old.qualifies)||
+             (cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
         });
-        return [...seen.values()].slice(0,20);
+        const all=[...byName.values()];
+        const qualifying=all.filter(c=>c.qualifies).sort((x,y)=>x.distance-y.distance);
+        if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
+        const anchor=qualifying[0];
+        const picked=qualifying.filter(c=>closeName(c.name,anchor.name)).slice(0,12);
+        return {names:picked.map(c=>c.name),total:all.length,
+          excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
       const collect=async btn=>{
-        const names=resultNames();
-        if(!names.length){status('مفيش أسماء في النتائج لسه');return;}
+        const picked=resultCandidates();
+        const names=picked.names;
+        if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
         btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
         if(panel)panel.remove();
         panel=document.createElement('div');
@@ -215,9 +288,9 @@
         const title=document.createElement('b');title.textContent='كل أسمائها وفيديوهاتها';title.style.color='#ffb300';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
         close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
-        const prog=document.createElement('div');prog.textContent='بدوّر بالأسماء: '+names.join('، ');panel.appendChild(prog);
+        const prog=document.createElement('div');prog.textContent='بدوّر بالأسماء القريبة من '+picked.anchor+': '+names.join('، ')+' — استبعدنا '+picked.excluded+' نتيجة (مسافة أكبر من 0.85 أو مش female/couple أو اسم بعيد أو مخفية)';panel.appendChild(prog);
         document.body.appendChild(panel);
-        const performers=new Map(), videos=new Map();let done=0,failed=0;
+        const performers=new Map(), videos=new Map(), excludedAccounts=new Set();let done=0,failed=0;
         const queue=[...names];
         const worker=async()=>{
           while(queue.length){
@@ -225,16 +298,25 @@
             try{
               const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
               const doc=new DOMParser().parseFromString(html,'text/html');
-              const found=[];
+              const local=new Map();
               doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
                 const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
                 let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
-                const nl=n.toLowerCase(),ql=name.toLowerCase();
-                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!(nl.includes(ql)||ql.includes(nl)))return;
-                if(!performers.has(nl)){performers.set(nl,{name:n,thumb:thumbOf(a),aliases:new Set()});found.push(n);}
-                performers.get(nl).aliases.add(name);
+                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
+                if(!closeName(n,name)){excludedAccounts.add(normName(n));return;}
+                const nl=normName(n);
+                if(!local.has(nl))local.set(nl,{name:n,thumb:thumbOf(a),score:nameSimilarity(n,name)});
               });
-              for(const pname of found.slice(0,8)){
+              const found=[...local.values()]
+                .sort((x,y)=>y.score-x.score).slice(0,4)
+                .filter(x=>performers.has(normName(x.name))||performers.size<16)
+                .map(x=>{
+                  const nl=normName(x.name);
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb,aliases:new Set()});
+                  performers.get(nl).aliases.add(name);
+                  return x.name;
+                });
+              for(const pname of found){
                 try{
                   const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(pname)+'/likes');
                   const ld=new DOMParser().parseFromString(lh,'text/html');
@@ -248,11 +330,11 @@
               }
             }catch(e){failed++;}
             done++;btn.textContent='بيجمع… '+done+'/'+names.length;
-            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+performers.size+' حساب و'+videos.size+' فيديو'+(failed?' — فشل '+failed+' طلب':'');
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+performers.size+' حساب و'+videos.size+' فيديو — المستبعد: '+picked.excluded+' نتيجة و'+excludedAccounts.size+' حساب بعيد الاسم'+(failed?' — فشل '+failed+' طلب':'');
           }
         };
         await Promise.all([worker(),worker(),worker()]);
-        prog.textContent='خلص: '+performers.size+' حساب و'+videos.size+' فيديو من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        prog.textContent='خلص: '+performers.size+' حساب و'+videos.size+' فيديو من '+names.length+' اسم — المستبعد: '+picked.excluded+' نتيجة و'+excludedAccounts.size+' حساب بعيد الاسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
         [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
           const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
