@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.33
+// @version      3.2.34
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -137,15 +137,32 @@
           },
           onerror:()=>fail('البحث فشل.'),ontimeout:()=>fail('البحث اتأخر.')});
       };
-      document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
-      document.addEventListener('mouseup',e=>{
-        if(box&&box.contains(e.target))return;
-        if(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
-        const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+      let suppressClickUntil=0,mouseDown=false,selTimer=0;
+      const tryOpenSelection=()=>{
+        const sel=window.getSelection();if(!sel||sel.rangeCount===0||sel.isCollapsed)return;
         const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
         if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
-        const t=String(sel).trim();if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
+        if(box&&anchor&&box.contains(anchor))return;
+        const t=String(sel).trim();if(!cleanUsername(t))return;
+        suppressClickUntil=Date.now()+700;
+        open(t,sel.getRangeAt(0).getBoundingClientRect());
+      };
+      document.addEventListener('mousedown',e=>{mouseDown=true;if(box&&!box.contains(e.target))closeBox();},true);
+      document.addEventListener('mouseup',e=>{
+        mouseDown=false;
+        if(box&&box.contains(e.target))return;
+        if(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
+        setTimeout(tryOpenSelection,0);
+      },true);
+      document.addEventListener('selectionchange',()=>{
+        clearTimeout(selTimer);
+        selTimer=setTimeout(()=>{if(!mouseDown)tryOpenSelection();},350);
       });
+      document.addEventListener('click',e=>{
+        if(Date.now()<suppressClickUntil&&!(box&&box.contains(e.target))){
+          e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+        }
+      },true);
       document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
       if(!IS_CAMGIRL)return;
     }
