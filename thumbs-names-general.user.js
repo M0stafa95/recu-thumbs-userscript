@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.65
+// @version      3.2.66
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2397,7 +2397,20 @@ sortGrids();
         if(n>0&&n===last){if(++stable>=3)break;}else stable=0;
         last=n;await new Promise(r=>setTimeout(r,700));
       }
-      extract();st.page++;save(st);show();
+      const before=st.rows.length;extract();
+      // Signed thumbnail URLs 403 outside the browser session, so embed the
+      // image bytes (small harvests only) for the local matcher.
+      if(st.target<=10){
+        for(const row of st.rows.slice(before)){
+          if(!row.thumbnail_url)continue;
+          try{const r=await fetch(row.thumbnail_url,{credentials:'include'});
+            if(!r.ok)continue;const blob=await r.blob();
+            row.thumbnail_data=await new Promise(res=>{const fr=new FileReader();
+              fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});
+          }catch(e){}
+        }
+      }
+      st.page++;save(st);show();
       if(st.page>=st.target){finish();return;}
       const nx=nextLink();
       if(!nx){finish();return;}
