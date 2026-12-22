@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.79
+// @version      3.2.80
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -416,7 +416,6 @@
           await new Promise(r=>setTimeout(r,1200));
         }
         prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب — آخر خطأ: '+lastErr:'');
-        if(!found)grid2.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
         return;
       };
