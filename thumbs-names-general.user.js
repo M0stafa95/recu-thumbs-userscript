@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.9
+// @version      3.5.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.9';
+  const RT_VERSION='3.5.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -470,43 +470,48 @@
         if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
       document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
-      // Clicking a name opens the card too, no need to highlight it.
-      document.addEventListener('click',e=>{
-        if(box&&box.contains(e.target))return;
-        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+      // Clicking a name opens the card too, no need to highlight it,
+      // and the site's own link must never open another window.
+      const nameFromEvent=e=>{
         const t=e.target;
-        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all'))return;
-        let name='';
-        const link=t.closest('a[href*="/models/"]');
-        if(link){
-          const m=(link.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
-          if(m){try{name=decodeURIComponent(m[1]);}catch(err){name=m[1];}}
+        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all'))return '';
+        const modelsLink=t.closest('a[href*="/models/"]');
+        if(modelsLink){
+          const m=(modelsLink.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+          if(m){try{return decodeURIComponent(m[1]);}catch(err){return m[1];}}
         }
-        if(!name){
-          const anyLink=t.closest('a[href]');
-          const linkTxt=anyLink?(anyLink.textContent||'').trim():'';
-          const txt=(t.textContent||'').trim();
-          if(/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt))name=linkTxt;
-          else if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))name=txt;
+        const anyLink=t.closest('a[href]');
+        const linkTxt=anyLink?(anyLink.textContent||'').trim():'';
+        if(/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt))return linkTxt;
+        const card=t.closest('div,li,article,section');
+        if(card){
+          const inner=card.querySelector('a[href*="/models/"]');
+          if(inner){
+            const m=(inner.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+            const txt=(t.textContent||'').trim();
+            if(m&&(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)||t.tagName==='IMG')){
+              try{return decodeURIComponent(m[1]);}catch(err){return m[1];}
+            }
+          }
         }
+        const txt=(t.textContent||'').trim();
+        if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))return txt;
+        return '';
+      };
+      let lastNameClick=0;
+      const onNamePress=e=>{
+        if(box&&box.contains(e.target))return;
+        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||(e.button!==undefined&&e.button!==0))return;
+        const name=nameFromEvent(e);
         if(!name)return;
         e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
-        open(name,t.getBoundingClientRect());
-      },true);
-      // Block the site's own name-link navigation on mousedown too,
-      // so clicking a name never opens another window/tab.
-      document.addEventListener('mousedown',e=>{
-        if(box&&box.contains(e.target))return;
-        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
-        const t=e.target;
-        if(!t||!t.closest)return;
-        const link=t.closest('a[href]');
-        const linkTxt=link?(link.textContent||'').trim():'';
-        const txt=(t.textContent||'').trim();
-        if((link&&(/\/models\//.test(link.getAttribute('href')||'')||/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt)))||(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img')&&!t.closest('button,input,textarea,select'))){
-          e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
-        }
-      },true);
+        if(e.type==='click'&&Date.now()-lastNameClick<600)return;
+        if(e.type!=='click')lastNameClick=Date.now();
+        open(name,e.target.getBoundingClientRect());
+      };
+      document.addEventListener('pointerdown',onNamePress,true);
+      document.addEventListener('mousedown',onNamePress,true);
+      document.addEventListener('click',onNamePress,true);
       if(!IS_CAMGIRL)return;
     }
   }
