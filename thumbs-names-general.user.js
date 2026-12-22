@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.7.0
+// @version      3.7.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.7.0';
+  const RT_VERSION='3.7.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2738,7 +2738,7 @@
     };
     btn.onclick=e=>{
       if(load()){save(null);label();return;}
-      const n=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','3')||'0',10):3;
+      const n=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','30')||'0',10):30;
       if(!n||n<1)return;
       save({left:n,rows:[]});label();step();
     };
