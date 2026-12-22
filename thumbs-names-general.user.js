@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.3
+// @version      3.3.4
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.3';
+  const RT_VERSION='3.3.4';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -724,7 +724,7 @@
         openBtn.onclick=()=>{window.open(ORIGIN+'/','_blank');note.textContent='سيب تاب الموقع مفتوح وارجع هنا، النتائج هتظهر في الكارت ده.';openBtn.style.display='none';};
         panel.appendChild(openBtn);
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
-        const grid=document.createElement('div');panel.appendChild(grid);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';panel.appendChild(grid);
         document.body.appendChild(panel);
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
@@ -741,8 +741,8 @@
           if(!a){
             a=document.createElement('a');a.dataset.name=rec.name;a.target='_blank';a.rel='noopener noreferrer';
             a.href=ORIGIN+'/performer/'+encodeURIComponent(rec.name)+'/likes';
-            a.style.cssText='display:flex;direction:ltr;align-items:center;gap:14px;padding:10px 6px;color:#eee;text-decoration:none;border-bottom:1px solid #222;font-size:16px';
-            a.innerHTML='<div class="rt-wrap" style="position:relative;width:168px;height:105px;flex:0 0 168px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><span class="rt-cap"></span>';
+            a.style.cssText='display:flex;flex-direction:column;direction:ltr;gap:6px;padding:6px;color:#eee;text-decoration:none;border:1px solid #222;border-radius:8px;font-size:14px;background:#141414';
+            a.innerHTML='<div class="rt-wrap" style="position:relative;width:100%;height:118px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><span class="rt-cap" style="word-break:break-word"></span>';
             grid.appendChild(a);
           }
           const im=a.querySelector('img'),cap=a.querySelector('.rt-cap');
