@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.9.3
+// @version      3.9.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.9.3';
+  const RT_VERSION='3.9.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2671,79 +2671,113 @@
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
   })();
 
-  // Harvest: fetch index pages + performer likes directly, download JSON with embedded thumbs.
+  // Harvest v3.9.4: fetch index pages + performer likes, download JSON
+  // with embedded thumbs. Fixes vs 3.9.3 (same/stuck results):
+  //  - every fetch has a 15s timeout (a hung shield request froze 0/N)
+  //  - button shows its version, so old vs new code is visible at a glance
+  //  - a name is marked seen ONLY after its image is embedded; failures
+  //    are retried next run instead of being skipped forever
+  //  - sheet embedded at up to 1024px wide, aspect preserved (256x256
+  //    squash made each of the 16 tiles 64px and distorted face ratios)
+  //  - thumb picked from video links first, logo/avatar/og excluded
+  //  - Alt+click clears the seen list; Shift+click asks how many pages
   (function(){
     if(!/recutrans\.me|recu\.me/.test(location.hostname))return;
     if(!/\/performers/.test(location.pathname))return;
     const btn=document.createElement('button');
-    btn.id='rt-harvest-btn';btn.type='button';btn.textContent='🌾 احصد الثامب';
+    btn.id='rt-harvest-btn';btn.type='button';
+    const idle=()=>{btn.textContent='🌾 احصد الثامب v'+RT_VERSION;};
+    idle();
     btn.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483646;background:#ffb300;color:#111;border:0;border-radius:10px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5)';
     let busy=false;
     const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const fetchT=async (url,opts)=>{
+      const ctl=new AbortController();
+      const t=setTimeout(()=>ctl.abort(),15000);
+      try{return await fetch(url,Object.assign({},opts,{signal:ctl.signal}));}
+      finally{clearTimeout(t);}
+    };
     const fetchText=async url=>{
       for(let i=0;i<3;i++){
-        try{const r=await fetch(url,{credentials:'include'});if(r.ok)return await r.text();}catch(e){}
+        try{const r=await fetchT(url,{credentials:'include'});if(r.ok)return await r.text();}catch(e){}
         await sleep(1500);
       }
       return '';
     };
+    const pickThumb=doc=>{
+      const bad=/logo|avatar|placeholder|og[-_]?image|recu-og|sprite|icon/i;
+      const cand=[];
+      doc.querySelectorAll('a[href*="/video/"] img, img').forEach((im,idx)=>{
+        const src=im.getAttribute('data-src')||im.getAttribute('src')||'';
+        if(!src||bad.test(src))return;
+        let score=0;
+        if(im.closest('a[href*="/video/"]'))score+=100;
+        if(/xmas|banner|desktop|logo|rcoin/i.test(src))score-=999;if(/mediafront|thumb|preview|poster/i.test(src))score+=30;
+        if(/\.jpe?g(\?|$)/i.test(src))score+=10;
+        cand.push({src:new URL(src,location.origin).href,score:score-idx/1000});
+      });
+      cand.sort((a,b)=>b.score-a.score);
+      return cand.length?cand[0].src:'';
+    };
     btn.onclick=async e=>{
-      if(busy)return;busy=true;
+      if(busy)return;
+      if(e&&e.altKey){localStorage.removeItem('rt-harvest-seen');btn.textContent='↺ اتمسحت قائمة اللي اتفحصوا v'+RT_VERSION;setTimeout(idle,2500);return;}
+      busy=true;
       const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','1')||'0',10):1;
-      if(!pages){busy=false;return;}
+      if(!pages){busy=false;idle();return;}
       const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen')||'[]'));
+      const queued=new Set();
       for(let pg=1;pg<=pages;pg++){
-        btn.textContent='⏳ بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
-        const sm=location.pathname.match(/search:([^/]+)/);const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all'+(sm?'/search:'+sm[1]:''));
+        btn.textContent='⏳ v'+RT_VERSION+' بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
+        const sm=location.pathname.match(/search:([^/]+)/);
+        const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all'+(sm?'/search:'+sm[1]:''));
         const doc=new DOMParser().parseFromString(html,'text/html');
         doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
           const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);
           if(!m)return;
-          const name=decodeURIComponent(m[1]);
-          if(seen.has(name.toLowerCase()))return;
-          seen.add(name.toLowerCase());names.push(name);
+          const name=decodeURIComponent(m[1]),key=name.toLowerCase();
+          if(seen.has(key)||queued.has(key))return;
+          queued.add(key);names.push(name);
         });
-        await sleep(3000+Math.random()*2000);if(pg%15===0&&pg<pages)await sleep(25000);
+        if(pg<pages){await sleep(3000+Math.random()*2000);if(pg%15===0)await sleep(25000);}
       }
-      const rows=[];
-      for(let i=0;i<names.length;i+=1){
-        btn.textContent='⏳ بيجيب ثامب '+i+'/'+names.length+' (لقى '+rows.length+')';
-        await Promise.all(names.slice(i,i+1).map(async name=>{
+      const rows=[];let failed=0;
+      for(let i=0;i<names.length;i++){
+        const name=names[i];
+        btn.textContent='⏳ v'+RT_VERSION+' بيجيب ثامب '+(i+1)+'/'+names.length+' (لقى '+rows.length+'، فشل '+failed+')';
+        try{
           const html=await fetchText(location.origin+'/performer/'+encodeURIComponent(name)+'/likes');
           const doc=new DOMParser().parseFromString(html,'text/html');
-          const imgs=[...doc.querySelectorAll('img')];
-          const a=imgs.find(x=>/mediafront|thumb|\.jpg/i.test(x.getAttribute('src')||x.getAttribute('data-src')||''));
-          const img=a&&(a.getAttribute('data-src')||a.getAttribute('src'));
-          if(img)rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img});
-        }));
+          const img=pickThumb(doc);
+          if(!img){failed++;continue;}
+          const row={name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img};
+          const resp=await fetchT(img,{credentials:'omit'});
+          if(!resp.ok){failed++;continue;}
+          const bmp=await createImageBitmap(await resp.blob());
+          const scale=Math.min(1,1024/bmp.width);
+          const cv=document.createElement('canvas');
+          cv.width=Math.max(1,Math.round(bmp.width*scale));
+          cv.height=Math.max(1,Math.round(bmp.height*scale));
+          cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+          row.thumbnail_data=cv.toDataURL('image/jpeg',0.85);
+          rows.push(row);
+          seen.add(name.toLowerCase()); // only now: success, never on failure
+        }catch(err){failed++;}
+        if(i%20===19){try{localStorage.setItem('rt-harvest-seen',JSON.stringify([...seen]));}catch(err){}}
         await sleep(250);
       }
-      btn.textContent='⏳ بيضمّن الصور…';
-      for(let i=0;i<rows.length;i+=1){
-        await Promise.all(rows.slice(i,i+1).map(async r=>{
-          try{
-            const resp=await fetch(r.thumb,{credentials:'omit'});
-            if(!resp.ok)return;
-            const blob=await resp.blob();
-            const bmp=await createImageBitmap(blob);
-            const cv=document.createElement('canvas');cv.width=256;cv.height=256;
-            cv.getContext('2d').drawImage(bmp,0,0,256,256);
-            r.thumbnail_data=cv.toDataURL('image/jpeg',0.82);
-          }catch(err){}
-        }));
-      }
-      try{localStorage.setItem('rt-harvest-seen',JSON.stringify([...seen]));}catch(e){}
+      try{localStorage.setItem('rt-harvest-seen',JSON.stringify([...seen]));}catch(err){}
       const blob=new Blob([JSON.stringify(rows,null,1)],{type:'application/json'});
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-      a.download='recu-thumbs-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+      a.download='recu-thumbs-v'+RT_VERSION+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
       document.body.appendChild(a);a.click();a.remove();
-      btn.textContent='✅ خلص الحصاد: '+rows.length+' اسم';busy=false;
+      btn.textContent='✅ v'+RT_VERSION+' خلص: '+rows.length+' اسم، فشل '+failed+' (هيتعادوا المرة الجاية)';
+      busy=false;
     };
     const mount=()=>{if(document.body&&!document.getElementById('rt-harvest-btn'))document.body.appendChild(btn);};
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
     setInterval(mount,3000);
   })();
-
 
   run();
 })();
