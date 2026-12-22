@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.99
+// @version      3.3.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.99';
+  const RT_VERSION='3.3.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -433,9 +433,9 @@
         const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
         document.body.appendChild(panel);
         const cardEls=new Map();
-        const visibleCount=()=>[...performers.values()].filter(p=>p.videoCount>0).length;
+        const visibleCount=()=>[...performers.values()].filter(p=>p.existing||p.videoCount>0).length;
         const renderCard=p=>{
-          if(!(p.videoCount>0)){const old=cardEls.get(normName(p.name));if(old){old.remove();cardEls.delete(normName(p.name));}return;}
+          if(!(p.existing||p.videoCount>0)){const old=cardEls.get(normName(p.name));if(old){old.remove();cardEls.delete(normName(p.name));}return;}
           empty.remove();
           let a=cardEls.get(normName(p.name));
           if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
@@ -449,19 +449,22 @@
           im.alt=p.name;im.style.width=(sheet?400:100)+'%';im.style.height=(sheet?400:100)+'%';
           if(p.thumb&&im.dataset.src!==p.thumb){im.dataset.src=p.thumb;im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=p.thumb;}
           wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
-          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+') — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو';
+          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.counted?' — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو':'');
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
         const cacheKey='rt-collect-v2:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
-          cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+          cached.forEach(p=>{if(!(p.existing||p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Only accounts verified to exist on the site render as
         // image cards, progressively as each one is counted.
         const seedEls=new Map();
         const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
         const worker=async()=>{
+          let firstName=true;
           while(queue.length){
             const name=queue.shift();
+            if(!firstName)await new Promise(r=>setTimeout(r,700));
+            firstName=false;
             try{
               const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
               const doc=new DOMParser().parseFromString(html,'text/html');
@@ -474,25 +477,15 @@
                 const nl=normName(n);
                 if(!local.has(nl))local.set(nl,{name:n,thumb:thumbOf(a),score:nameSimilarity(n,name)});
               });
-              // Always union direct /performer/<name>/likes with search results (deterministic).
-              try{const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes');
-                const ld0=new DOMParser().parseFromString(lh,'text/html');
-                const hasVideos=!!ld0.querySelector('a[href*="/video/"]');
-                const exactLink=[...ld0.querySelectorAll('a[href*="/performer/"]')].some(a=>{
-                  const mm=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);
-                  return mm&&normName(decodeURIComponent(mm[1]))===normName(name);});
-                if(hasVideos||exactLink){
-                  const ex=local.get(normName(name));
-                  local.set(normName(name),{name:ex?ex.name:name,thumb:(ex&&ex.thumb)||thumbOf(ld0.body||ld0.documentElement)||'',sheet:!!thumbOf(ld0.body||ld0.documentElement),score:1});
-                }
-              }catch(e){}
               const found=[...local.values()]
                 .sort((x,y)=>y.score-x.score||x.name.localeCompare(y.name)).slice(0,4)
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
                   if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
-                  performers.get(nl).aliases.add(name);
+                  const rec0=performers.get(nl);rec0.aliases.add(name);rec0.existing=true;
+                  if(x.thumb&&!rec0.thumb)rec0.thumb=x.thumb;
+                  renderCard(rec0);
                   return x.name;
                 });
               let countFailed=false;
@@ -518,7 +511,7 @@
                     if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
                     if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
                     if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
-                }catch(e){failed++;countFailed=true;lastErr=String(e&&e.message||e);}
+                }catch(e){countFailed=true;lastErr=String(e&&e.message||e);}
               }
               const seed=seedEls.get(normName(name));
               if(seed&&!countFailed){seed.remove();seedEls.delete(normName(name));}
@@ -531,8 +524,8 @@
           }
         };
         await worker();
-        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,aliases:[...p.aliases]}))));}catch(e){}
-        [...performers.values()].filter(p=>p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.existing||p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:[...p.aliases]}))));}catch(e){}
+        [...performers.values()].filter(p=>p.existing||p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
         seedEls.forEach(el=>grid.appendChild(el));
         prog.textContent='خلص: '+visibleCount()+' حساب موجود في الموقع من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
