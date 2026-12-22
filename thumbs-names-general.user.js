@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.93
+// @version      3.2.94
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.93';
+  const RT_VERSION='3.2.94';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -92,36 +92,57 @@
         return;
       }
     } else {
-      // The site shield blocks its search inside an iframe in Brave, so
-      // open the same isolated site search in a small popup window
-      // instead: top-level navigation passes the shield like a normal
-      // tab, and the page shows only the search box + all suggestions.
-      let popup=null;
+      // Old Recutrans inline card, verbatim: a card next to the selected
+      // name with an iframe of the site search, typed in, showing all
+      // suggestions the site returns. Height fits search box + cards.
+      let box=null,ifr=null;
+      const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
       window.addEventListener('message',e=>{
-        if(e.data&&e.data.rtHeight&&popup&&!popup.closed){
-          try{popup.resizeTo(Math.min(420,Math.max(280,e.data.rtWidth||320)),Math.min(560,Math.max(170,e.data.rtHeight+85)));}catch(err){}
+        if(e.data&&e.data.rtHeight&&ifr&&box){
+          ifr.style.height=Math.min(400,Math.max(60,e.data.rtHeight))+'px';
         }
       });
       const open=(raw,rect)=>{
         const name=String(raw||'').trim().replace(/^@/,'');
         if(!name||name.length>45||name.includes('\n'))return;
         const url='https://'+HOST+'/#rt='+encodeURIComponent(name);
-        const left=Math.round((window.screenX||0)+Math.min(window.innerWidth-330,Math.max(10,rect.left)));
-        const top=Math.round((window.screenY||0)+Math.min(window.innerHeight-260,Math.max(10,rect.bottom+8))+((window.outerHeight-window.innerHeight)||0));
-        if(popup&&!popup.closed){
-          try{popup.location.href=url;popup.focus();popup.moveTo(left,top);return;}catch(e){}
-        }
-        popup=window.open(url,'rt-search','popup=yes,width=320,height=300,left='+left+',top='+top);
-        if(!popup)window.open(url,'_blank');
+        closeBox();
+        box=document.createElement('div');
+        const top=Math.min(window.innerHeight-200,Math.max(10,rect.bottom+8));
+        const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c';
+        const header=document.createElement('div');
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;font:12px system-ui;color:#eee;cursor:move;user-select:none';
+        const title=document.createElement('b');title.textContent=name;
+        title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=url;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
+        const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
+        closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
+        closeBtn.addEventListener('click',closeBox);
+        header.append(title,ver,tabLink,closeBtn);
+        ifr=document.createElement('iframe');ifr.referrerPolicy='no-referrer';ifr.src=url;ifr.title='Recutrans search: '+name;
+        ifr.style.cssText='border:0;width:100%;height:65px;background:#0d0d0d;transition:height 0.15s ease';
+        box.append(header,ifr);
+        (document.body||document.documentElement).appendChild(box);
+        header.addEventListener('mousedown',e=>{
+          if(e.target===tabLink||e.target===closeBtn)return;
+          const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+          const mv=ev=>{box.style.left=ev.clientX-dx+'px';box.style.top=ev.clientY-dy+'px';};
+          const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);};
+          addEventListener('mousemove',mv);addEventListener('mouseup',up);
+          e.preventDefault();
+        });
       };
+      document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
       document.addEventListener('mouseup',e=>{
+        if(box&&box.contains(e.target))return;
         const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
-        const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
-        if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
         const t=String(sel).trim();
         if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
-      document.addEventListener('keydown',e=>{if(e.key==='Escape'&&popup&&!popup.closed)popup.close();});
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
       if(!IS_CAMGIRL)return;
     }
   }
