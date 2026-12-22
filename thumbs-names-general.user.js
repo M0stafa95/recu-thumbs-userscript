@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.4
+// @version      3.5.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.4';
+  const RT_VERSION='3.5.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1313,7 +1313,7 @@
     document.addEventListener('click', onPick, true);
   })();
 
-  const CACHE_KEY = 'performer-info-cache-v7'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
+  const CACHE_KEY = 'performer-info-cache-v8'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
   const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
 
@@ -1935,6 +1935,8 @@
                     const d = ctx.getImageData(0, 0, 32, 18).data;
                     let sum = 0; for (let i = 0; i < d.length; i += 16) sum += d[i] + d[i+1] + d[i+2];
                     black = sum / (d.length / 16) < 24;
+                    let dark=0;for(let i=0;i<d.length;i+=16){if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++;}
+                    if(dark/(d.length/16)>0.55) black=true; // site logo on black = placeholder, not a video thumb
                     let white=0,total=0; for(let i=0;i<d.length;i+=16){total++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
                     if(total&&white/total>0.82) black=true; // Chaturbate logo on white = placeholder
                   } catch (e) {}
