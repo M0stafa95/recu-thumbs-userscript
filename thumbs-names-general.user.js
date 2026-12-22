@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.8
+// @version      3.5.9
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.8';
+  const RT_VERSION='3.5.9';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -68,6 +68,23 @@
             videoCount:r.videoCount||0,moreVideos:!!r.moreVideos,counted:!!r.counted}))
         }));
         publish(false);
+        if(job.mode==='thumb'){
+          // Fast path for selection card: one likes fetch per name,
+          // first video thumb, no search/count/delays.
+          await Promise.all(names.map(async name=>{
+            try{
+              const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes',{credentials:'same-origin'});
+              if(lr.ok){
+                const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+                let thumb='';
+                for(const a of ld.querySelectorAll('a[href*="/video/"]')){thumb=thumbOf(a);if(thumb)break;}
+                if(thumb)seen.set(norm(name),{name,thumb,aliases:new Set([name]),counted:true});
+              }
+            }catch(e){failed++;lastErr=String(e&&e.message||e);}
+            done++;publish(false);
+          }));
+          publish(true);return;
+        }
         for(const name of names){
           if(done)await new Promise(r=>setTimeout(r,500));
           try{
@@ -418,7 +435,7 @@
             }
             const jobId='sel'+Date.now();
             const diag=noteEl('بيجيب الصور…');results.appendChild(diag);
-            gmSet('rt-collect-job',JSON.stringify({id:jobId,names:rows.map(r=>r.name),ts:Date.now()}));
+            gmSet('rt-collect-job',JSON.stringify({id:jobId,mode:'thumb',names:rows.map(r=>r.name),ts:Date.now()}));
             const t0=Date.now();
             const timer=setInterval(()=>{
               if(!box||seq!==searchSeq||Date.now()-t0>90000){
