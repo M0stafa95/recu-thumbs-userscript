@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.0.1
+// @version      4.0.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.0.1';
+  const RT_VERSION='4.0.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -778,7 +778,7 @@
           cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.counted?' — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو':'');
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
-        const cacheKey='rt-collect-v2:'+names.map(normName).sort().join('|');
+        const cacheKey='rt-collect-v3:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>{if(!(p.existing||p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Only accounts verified to exist on the site render as
