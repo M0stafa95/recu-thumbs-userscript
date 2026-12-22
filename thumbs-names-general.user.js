@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.89
+// @version      3.2.90
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.89';
+  const RT_VERSION='3.2.90';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -31,18 +31,18 @@
     const USERNAME_RE=/^[A-Za-z0-9_.-]{2,45}$/;
     const cleanUsername=raw=>{const n=String(raw||'').trim().replace(/^@/,'');return USERNAME_RE.test(n)?n:'';};
     if(IS_RECU){
-      const hp=new URLSearchParams(location.hash.slice(1));
-      const name=cleanUsername(hp.get('rt')||'');
+      // Old Recutrans inline, verbatim behaviour: inside the iframe
+      // (#rt=name) isolate the site search box, type the name, and let
+      // the site's own suggestions show everything that comes up.
+      let name='';
+      const grab=()=>{const m=location.hash.match(/^#rt=(.+)/);if(m){try{name=decodeURIComponent(m[1]);}catch(e){name=m[1];}}};
+      grab();
       if(name){
         const start=()=>{
           const css=document.createElement('style');
           css.textContent='html,body{background:#0d0d0d!important;margin:0!important;overflow:hidden!important}body{padding:8px!important;box-sizing:border-box!important}.search-box{display:flex!important;width:100%!important}.search-box-result{position:static!important;width:100%!important;margin-top:6px!important;max-height:320px!important;overflow-y:auto!important}.search-box-result.show{display:block!important}';
           (document.head||document.documentElement).appendChild(css);
-          let parentOrigin='';const claimed=hp.get('o')||'';
-          try{const u=new URL(claimed);if((u.protocol==='https:'||u.protocol==='http:')&&u.origin===claimed)parentOrigin=u.origin;}catch(e){}
-          if(!parentOrigin){try{parentOrigin=new URL(document.referrer).origin;}catch(e){}}
-          let queued=false,ready=false;
-          const syncHeight=()=>{if(!parentOrigin||window.parent===window||queued)return;queued=true;requestAnimationFrame(()=>{queued=false;if(document.body)window.parent.postMessage({type:'rtHeight',height:document.body.scrollHeight,ready:ready},parentOrigin);});};
+          const syncHeight=()=>{if(document.body)window.parent.postMessage({rtHeight:document.body.scrollHeight},'*');};
           if(document.body&&'ResizeObserver' in window)new ResizeObserver(syncHeight).observe(document.body);
           const isolate=inp=>{
             const chain=new Set();let n=inp;while(n){chain.add(n);n=n.parentElement;}
@@ -53,18 +53,24 @@
             syncHeight();
           };
           const type=(inp,text)=>{
-            ready=true;isolate(inp);inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));inp.click();inp.focus();
-            let i=0;const step=()=>{const v=text.slice(0,i);inp.value=v;
+            isolate(inp);
+            inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));
+            inp.click();inp.focus();
+            let i=0;const step=()=>{
+              const v=text.slice(0,i);inp.value=v;
               inp.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v.slice(-1)}));
               inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:v.slice(-1)}));
               if(i++<text.length)return setTimeout(step,35);
-              const res=document.querySelector('.search-box-result');if(res){res.classList.add('show');res.style.display='block';}
-              syncHeight();};step();
+              const res=document.querySelector('.search-box-result');
+              if(res){res.classList.add('show');res.style.display='block';}
+              syncHeight();
+            };step();
           };
           let tries=0;const tick=()=>{
+            grab();
             const all=[...document.querySelectorAll('input.js-performer-search-suggest, input[placeholder*="Find as you type"], input[name="q"]')];
             const inp=all.find(i=>i.getClientRects().length)||all[0];
-            if(inp)return type(inp,name);
+            if(inp&&name)return type(inp,name);
             if(++tries<80)setTimeout(tick,200);
           };tick();
         };
@@ -72,138 +78,53 @@
         return;
       }
     } else {
-      let box=null,ifr=null,readyTimer=0,ifrReady=false;
-      const closeBox=()=>{clearTimeout(readyTimer);if(box){box.remove();box=null;ifr=null;ifrReady=false;}};
+      let box=null,ifr=null;
+      const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
       window.addEventListener('message',e=>{
-        if(!ifr||!box||e.origin!==ORIGIN||e.source!==ifr.contentWindow)return;
-        if(!e.data||e.data.type!=='rtHeight')return;
-        if(e.data.ready){ifrReady=true;clearTimeout(readyTimer);}
-        const h=Number(e.data.height);if(Number.isFinite(h))ifr.style.height=Math.min(420,Math.max(60,h))+'px';
-      });
-      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
-      const gmFetch=url=>new Promise((resolve,reject)=>{
-        const viaBridge=()=>new Promise((res,rej)=>{
-          const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
-          const to=setTimeout(()=>{cleanup();rej(new Error('bridge-timeout'));},12000);
-          const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
-          const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
-            if(d.ok)res(String(d.text||''));else rej(new Error((d.err||'http')+' '+d.status));};
-          window.addEventListener('message',onMsg);
-          window.postMessage({__rtReq:1,id,url,timeout:10000},'*');
-        });
-        const viaGm=()=>new Promise((res,rej)=>gmXhr({method:'GET',url,timeout:12000,anonymous:false,
-          onload:r=>{if(r.status>=200&&r.status<400)res(String(r.responseText||''));else rej(new Error('http '+r.status));},
-          onerror:r=>rej(new Error('network '+((r&&r.status)||0))),ontimeout:()=>rej(new Error('timeout'))}));
-        viaBridge().then(resolve,()=>viaGm().then(resolve,reject));
+        if(e.data&&e.data.rtHeight&&ifr&&box){
+          ifr.style.height=Math.min(400,Math.max(60,e.data.rtHeight))+'px';
+        }
       });
       const open=(raw,rect)=>{
-        const name=cleanUsername(raw);if(!name)return;
-        const searchUrl=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name);
-        let frameUrl=ORIGIN+'/#rt='+encodeURIComponent(name);
-        if(location.origin&&location.origin!=='null')frameUrl+='&o='+encodeURIComponent(location.origin);
+        const name=String(raw||'').trim().replace(/^@/,'');
+        if(!name||name.length>45||name.includes('\n'))return;
+        const url='https://'+HOST+'/#rt='+encodeURIComponent(name);
         closeBox();
         box=document.createElement('div');
-        const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
-        const left=Math.min(window.innerWidth-310,Math.max(10,rect.left));
-        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:300px;max-height:460px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px rgba(0,0,0,.8);font:12px system-ui;color:#eee';
+        const top=Math.min(window.innerHeight-200,Math.max(10,rect.bottom+8));
+        const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c';
         const header=document.createElement('div');
-        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;cursor:move;user-select:none';
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;font:12px system-ui;color:#eee;cursor:move;user-select:none';
         const title=document.createElement('b');title.textContent=name;
         title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=searchUrl;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=url;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
         tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
         const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
         closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
         closeBtn.addEventListener('click',closeBox);
-        const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
         header.append(title,ver,tabLink,closeBtn);
-        box.appendChild(header);(document.body||document.documentElement).appendChild(box);
-        header.addEventListener('pointerdown',e=>{
+        ifr=document.createElement('iframe');ifr.src=url;ifr.title='Recutrans search: '+name;
+        ifr.style.cssText='border:0;width:100%;height:65px;transition:height 0.15s ease';
+        box.append(header,ifr);
+        (document.body||document.documentElement).appendChild(box);
+        header.addEventListener('mousedown',e=>{
           if(e.target===tabLink||e.target===closeBtn)return;
           const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
-          header.setPointerCapture(e.pointerId);
-          const mv=ev=>{box.style.left=Math.min(window.innerWidth-60,Math.max(0,ev.clientX-dx))+'px';box.style.top=Math.min(window.innerHeight-40,Math.max(0,ev.clientY-dy))+'px';};
-          const up=()=>{header.removeEventListener('pointermove',mv);header.removeEventListener('pointerup',up);header.removeEventListener('pointercancel',up);};
-          header.addEventListener('pointermove',mv);header.addEventListener('pointerup',up);header.addEventListener('pointercancel',up);
+          const mv=ev=>{box.style.left=ev.clientX-dx+'px';box.style.top=ev.clientY-dy+'px';};
+          const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);};
+          addEventListener('mousemove',mv);addEventListener('mouseup',up);
           e.preventDefault();
         });
-        // Replica of the site search card, shown immediately: the site
-        // shield blocks the real search box inside an iframe, so never
-        // embed it. Filled search box + white suggestion row, then any
-        // fetched result rows below.
-        const body=document.createElement('div');
-        body.style.cssText='overflow-y:auto;padding:8px';
-        box.appendChild(body);
-        const inp=document.createElement('input');inp.value=name;inp.readOnly=true;
-        inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box;margin-bottom:6px';
-        const row=document.createElement('a');
-        row.href=ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes';row.target='_blank';row.rel='noopener noreferrer';
-        row.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;border-radius:4px;text-decoration:none;font-size:14px';
-        row.textContent='👤 '+name;
-        const note=document.createElement('div');
-        note.style.cssText='color:#999;padding:6px 2px 0';
-        note.textContent='بدوّر على نتائج تانية…';
-        body.append(inp,row,note);
-        (async()=>{
-          let html=null,lastErr='';
-          for(const u of [searchUrl,searchUrl.replace(ORIGIN,'https://recu.me')]){
-            try{html=await gmFetch(u);break;}catch(e){lastErr=String(e&&e.message||e);}
-          }
-          if(!box)return;
-          if(!html||/Security Check|Verifying your connection|Establishing a secure connection/i.test(html)){
-            note.textContent='الموقع طلب تحقق'+(lastErr?' ('+lastErr+')':'')+' — دوس على الاسم يفتح في تاب.';
-            return;
-          }
-          const doc=new DOMParser().parseFromString(html,'text/html');
-          const seen=new Map();
-          doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
-            const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
-            let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
-            if(!cleanUsername(n)||n.toLowerCase()==='request'||seen.has(n.toLowerCase()))return;
-            const img=a.querySelector('img')||(a.parentElement&&a.parentElement.querySelector('img'));
-            let src=img&&(img.getAttribute('src')||img.getAttribute('data-src')||'');
-            if(src&&src.startsWith('//'))src='https:'+src;else if(src&&src.startsWith('/'))src=ORIGIN+src;
-            if(/recu-og|logo/i.test(src||''))src='';
-            seen.set(n.toLowerCase(),{name:n,thumb:src||''});
-          });
-          const rows=[...seen.values()].filter(r=>r.name.toLowerCase()!==name.toLowerCase()).slice(0,20);
-          note.remove();
-          rows.forEach(r=>{
-            const a=document.createElement('a');
-            a.href=ORIGIN+'/performer/'+encodeURIComponent(r.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
-            a.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
-            if(r.thumb){const im=document.createElement('img');im.src=r.thumb;im.alt='';im.loading='lazy';im.referrerPolicy='no-referrer';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
-            const sp=document.createElement('span');sp.textContent=r.name;a.appendChild(sp);
-            body.appendChild(a);
-          });
-        })();
       };
-      let suppressClickUntil=0,mouseDown=false,selTimer=0;
-      const tryOpenSelection=()=>{
-        const sel=window.getSelection();if(!sel||sel.rangeCount===0||sel.isCollapsed)return;
-        const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
-        if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
-        if(box&&anchor&&box.contains(anchor))return;
-        const t=String(sel).trim();if(!cleanUsername(t))return;
-        suppressClickUntil=Date.now()+700;
-        open(t,sel.getRangeAt(0).getBoundingClientRect());
-      };
-      document.addEventListener('mousedown',e=>{mouseDown=true;if(box&&!box.contains(e.target))closeBox();},true);
+      document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
       document.addEventListener('mouseup',e=>{
-        mouseDown=false;
         if(box&&box.contains(e.target))return;
-        if(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
-        setTimeout(tryOpenSelection,0);
-      },true);
-      document.addEventListener('selectionchange',()=>{
-        clearTimeout(selTimer);
-        selTimer=setTimeout(()=>{if(!mouseDown)tryOpenSelection();},350);
+        const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+        const t=String(sel).trim();
+        if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
-      document.addEventListener('click',e=>{
-        if(Date.now()<suppressClickUntil&&!(box&&box.contains(e.target))){
-          e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
-        }
-      },true);
       document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
       if(!IS_CAMGIRL)return;
     }
