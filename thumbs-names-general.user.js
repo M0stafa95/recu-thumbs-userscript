@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.7
+// @version      3.4.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.7';
+  const RT_VERSION='3.4.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -487,8 +487,21 @@
           if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))name=txt;
         }
         if(!name)return;
-        e.preventDefault();e.stopPropagation();
+        e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
         open(name,t.getBoundingClientRect());
+      },true);
+      // Block the site's own name-link navigation on mousedown too,
+      // so clicking a name never opens another window/tab.
+      document.addEventListener('mousedown',e=>{
+        if(box&&box.contains(e.target))return;
+        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+        const t=e.target;
+        if(!t||!t.closest)return;
+        const link=t.closest('a[href*="/models/"]');
+        const txt=(t.textContent||'').trim();
+        if(link||(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img')&&!t.closest('button,input,textarea,select'))){
+          e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+        }
       },true);
       if(!IS_CAMGIRL)return;
     }
