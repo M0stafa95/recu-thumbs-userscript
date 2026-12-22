@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.8.0
+// @version      3.9.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.8.0';
+  const RT_VERSION='3.9.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2691,7 +2691,7 @@
       if(busy)return;busy=true;
       const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','30')||'0',10):30;
       if(!pages){busy=false;return;}
-      const names=[],seen=new Set();
+      const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen')||'[]'));
       for(let pg=1;pg<=pages;pg++){
         btn.textContent='⏳ بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
         const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all');
@@ -2703,31 +2703,35 @@
           if(seen.has(name.toLowerCase()))return;
           seen.add(name.toLowerCase());names.push(name);
         });
-        await sleep(600);
+        await sleep(3000+Math.random()*2000);if(pg%15===0&&pg<pages)await sleep(25000);
       }
       const rows=[];
-      for(let i=0;i<names.length;i+=6){
+      for(let i=0;i<names.length;i+=1){
         btn.textContent='⏳ بيجيب ثامب '+rows.length+'/'+names.length;
-        await Promise.all(names.slice(i,i+6).map(async name=>{
+        await Promise.all(names.slice(i,i+1).map(async name=>{
           const html=await fetchText(location.origin+'/performer/'+encodeURIComponent(name)+'/likes');
           const doc=new DOMParser().parseFromString(html,'text/html');
           const a=doc.querySelector('a[href*="/video/"] img');
           const img=a&&(a.getAttribute('src')||a.getAttribute('data-src'));
           if(img)rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img});
         }));
-        await sleep(400);
+        await sleep(3000+Math.random()*2000);
       }
       btn.textContent='⏳ بيضمّن الصور…';
-      for(let i=0;i<rows.length;i+=8){
-        await Promise.all(rows.slice(i,i+8).map(async r=>{
+      for(let i=0;i<rows.length;i+=1){
+        await Promise.all(rows.slice(i,i+1).map(async r=>{
           try{
             const resp=await fetch(r.thumb,{credentials:'omit'});
             if(!resp.ok)return;
             const blob=await resp.blob();
-            r.thumbnail_data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>res('');fr.readAsDataURL(blob);});
+            const bmp=await createImageBitmap(blob);
+            const cv=document.createElement('canvas');cv.width=256;cv.height=256;
+            cv.getContext('2d').drawImage(bmp,0,0,256,256);
+            r.thumbnail_data=cv.toDataURL('image/jpeg',0.82);
           }catch(err){}
         }));
       }
+      try{localStorage.setItem('rt-harvest-seen',JSON.stringify([...seen]));}catch(e){}
       const blob=new Blob([JSON.stringify(rows,null,1)],{type:'application/json'});
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);
       a.download='recu-thumbs-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
