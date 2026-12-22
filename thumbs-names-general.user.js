@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.6
+// @version      3.3.7
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.6';
+  const RT_VERSION='3.3.7';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -736,7 +736,10 @@
         gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
         let stopped=false,started=Date.now();
-        close.onclick=()=>{stopped=true;panel.remove();if(workerWin&&!workerWin.closed)workerWin.close();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);if(workerWin&&!workerWin.closed)workerWin.close();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
+        document.addEventListener('mousedown',outsideClose,true);
+        close.onclick=closePanel;
         const renderRow=rec=>{
           let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
           if(!a){
