@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.59
+// @version      3.2.60
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -367,6 +367,12 @@
           }
           if(addedSimilar)prog.textContent+=' — وضفنا '+addedSimilar+' اسم شبيه من كروت المشابهة داخل النتائج';
         }catch(e){}
+        // Cross-origin GM requests to Recutrans fail with network 0, so hand
+        // the names to a Recutrans tab where the search runs same-origin.
+        prog.textContent='بنفتح التجميع في تاب Recutrans عشان البحث يشتغل من نفس الموقع…';
+        window.open(ORIGIN+'/performers/type:all/period:all#rt-collect='+encodeURIComponent(JSON.stringify(names)),'_blank');
+        btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
+        return;
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
         const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
@@ -2237,6 +2243,66 @@ sortGrids();
     window.addEventListener('resize',schedule);
     let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
+  })();
+
+  // Same-origin collect receiver: CamGirlFinder collect opens this page with
+  // #rt-collect=["name",...]; search each name + close variants here, where
+  // fetch is same-origin and works, and render account cards progressively.
+  (function(){
+    if(!IS_RECU||window.top!==window.self)return;
+    const m=location.hash.match(/rt-collect=([^&]+)/);if(!m)return;
+    let names=[];try{names=JSON.parse(decodeURIComponent(m[1]));}catch(e){}
+    if(!Array.isArray(names)||!names.length)return;
+    history.replaceState(null,'',location.pathname+location.search);
+    const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+    const variants=n=>{const out=new Set([n]);const s=n.replace(/[_.-]+$/,'');
+      out.add(s.replace(/\d+$/,''));out.add(s.replace(/_/g,''));out.add(s+'_');out.add(s+'1');
+      if(s.length>3)out.add(s.slice(0,-1));out.add(s+s.slice(-1));
+      return [...out].filter(x=>x&&x.length>=2);};
+    const panel=document.createElement('div');
+    panel.style.cssText='position:fixed;inset:8px;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:2px solid #ffb300;border-radius:14px;padding:18px;box-sizing:border-box;color:#eee;font:16px system-ui';
+    panel.innerHTML='<div style="display:flex;align-items:center"><b style="color:#ffb300;font-size:24px">كل أسمائها وحساباتها</b><button id="rt-collect-x" style="margin-inline-start:auto;background:#222;border:1px solid #555;border-radius:8px;color:#eee;cursor:pointer;font-size:24px;padding:4px 14px">✕</button></div><div id="rt-collect-prog" style="margin:10px 0"></div><div id="rt-collect-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px"></div>';
+    const start=async()=>{
+      document.body.appendChild(panel);
+      panel.querySelector('#rt-collect-x').onclick=()=>panel.remove();
+      const prog=panel.querySelector('#rt-collect-prog'),grid=panel.querySelector('#rt-collect-grid');
+      const queue=[];names.forEach(n=>variants(n).forEach(v=>queue.push({name:v,source:n,variant:v!==n})));
+      const seen=new Set(),cards=new Map();let done=0,failed=0,found=0;
+      const thumbOf=doc=>{for(const img of doc.querySelectorAll('img')){const s=img.getAttribute('src')||img.getAttribute('data-src')||'';if(s&&/mediafront|thumb/i.test(s)&&!/logo|og-/i.test(s))return s.startsWith('//')?'https:'+s:s;}return '';};
+      for(const item of queue){
+        done++;prog.textContent='المرحلة: '+(item.variant?'الصيغ القريبة':'الأسماء الأصلية')+' — اتفحص '+done+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-done)+(failed?' — فشل '+failed+' طلب':'');
+        try{
+          const r=await fetch(location.origin+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name),{credentials:'same-origin'});
+          if(!r.ok)throw new Error('http '+r.status);
+          const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+          const hits=new Set();
+          doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{const mm=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(mm&&(a.getAttribute('href')||'').includes('block=performers'))hits.add(decodeURIComponent(mm[1]));});
+          if(!hits.size)hits.add(item.name);
+          for(const hit of hits){
+            if(seen.has(norm(hit)))continue;seen.add(norm(hit));
+            try{
+              const lr=await fetch(location.origin+'/performer/'+encodeURIComponent(hit)+'/likes',{credentials:'same-origin'});
+              if(!lr.ok)continue;
+              const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+              const vids=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>vids.add(a.getAttribute('href')));
+              if(!vids.size)continue;
+              found++;
+              const card=document.createElement('a');card.target='_blank';card.rel='noopener noreferrer';
+              card.href=location.origin+'/performer/'+encodeURIComponent(hit)+'/likes';
+              card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
+              const th=thumbOf(ld);
+              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
+              card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
+              grid.appendChild(card);cards.set(norm(hit),card);
+            }catch(e){failed++;}
+          }
+        }catch(e){failed++;}
+        await new Promise(r=>setTimeout(r,600));
+      }
+      prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب':'');
+      if(!found)grid.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
+    };
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
   })();
 
   // Thumbnail harvest from the RENDERED page (after this script injects card
