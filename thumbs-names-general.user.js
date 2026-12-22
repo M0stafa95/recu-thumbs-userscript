@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.62
+// @version      3.2.63
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2327,8 +2327,19 @@ sortGrids();
       const mount=()=>{if(!document.body||document.getElementById('rt-harvest-btn'))return;
         const b=document.createElement('button');b.id='rt-harvest-btn';b.type='button';b.textContent='🌾 حصاد الثامبنايلز';
         b.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
-        b.onclick=()=>{const n=parseInt(prompt('عدد الصفحات؟','100'),10);if(!n||n<1)return;
-          save({target:n,page:0,rows:[],seen:{}});location.reload();};
+        b.onclick=()=>{
+          if(document.getElementById('rt-harvest-panel'))return;
+          const p=document.createElement('div');p.id='rt-harvest-panel';
+          p.style.cssText='position:fixed;left:16px;bottom:70px;z-index:2147483647;background:#1b1b22;color:#fff;border:1px solid #555;border-radius:10px;padding:12px;font:600 14px system-ui;display:flex;gap:8px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.7)';
+          const label=document.createElement('span');label.textContent='عدد الصفحات';
+          const inp=document.createElement('input');inp.type='number';inp.value='100';inp.min='1';
+          inp.style.cssText='width:80px;padding:8px;border-radius:6px;border:1px solid #777;background:#111;color:#fff;font:700 15px system-ui';
+          const go=document.createElement('button');go.type='button';go.textContent='ابدأ الحصاد';
+          go.style.cssText='background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+          go.onclick=()=>{const n=parseInt(inp.value,10);if(!n||n<1)return;
+            save({target:n,page:0,rows:[],seen:{}});location.reload();};
+          p.append(label,inp,go);document.body.appendChild(p);inp.focus();inp.select();
+        };
         document.body.appendChild(b);};
       if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
       new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});
