@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.2
+// @version      3.5.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.2';
+  const RT_VERSION='3.5.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -427,9 +427,7 @@
                 return;
               }
               let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
-              const hbAge=Math.round((Date.now()-Number(gmGet('rt-collect-heartbeat')||0))/1000);
-              if(!res||res.id!==jobId){diag.textContent='بيجيب الصور… (تاب الموقع من '+hbAge+' ثانية)';return;}
-              diag.textContent='بيجيب الصور… '+res.done+'/'+res.total+' — '+(res.rows||[]).filter(r=>r.thumb).length+' صورة';
+              if(!res||res.id!==jobId)return;
               (res.rows||[]).forEach(wr=>{
                 if(!wr.thumb)return;
                 rows.forEach((r,i)=>{
