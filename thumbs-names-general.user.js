@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.3
+// @version      3.5.4
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.3';
+  const RT_VERSION='3.5.4';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -472,7 +472,12 @@
       // and the site's own link must never open another window.
       const nameFromEvent=e=>{
         const t=e.target;
-        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all'))return '';
+        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all,header,nav'))return '';
+        const navLink=t.closest('a[href]');
+        if(navLink){
+          let path='';try{path=new URL(navLink.href).pathname;}catch(err){}
+          if(/^\/(models|search|images|jobs|home)?\/?$/.test(path))return '';
+        }
         const tagged=t.closest('a[data-rt-name]');
         if(tagged)return tagged.dataset.rtName;
         const modelsLink=t.closest('a[href*="/models/"]');
@@ -517,6 +522,9 @@
       const neutralize=()=>{
         document.querySelectorAll('a[href]').forEach(a=>{
           if(box&&box.contains(a))return;
+          if(a.closest('header,nav'))return;
+          let path='';try{path=new URL(a.href).pathname;}catch(err){}
+          if(/^\/(models|search|images|jobs|home)?\/?$/.test(path))return;
           const txt=(a.textContent||'').trim();
           const href=a.getAttribute('href')||'';
           const m=href.match(/\/models\/[^/]+\/([^/?#]+)/);
