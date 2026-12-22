@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.96
+// @version      3.2.97
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.96';
+  const RT_VERSION='3.2.97';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -196,7 +196,7 @@
           if(!box||seq!==searchSeq)return;
           results.textContent='';
           if(!html){
-            results.append(rowEl(q,''),noteEl('الموقع طلب تحقق'+(lastErr?' ('+lastErr+')':'')+' — دوس على الاسم يفتح في تاب.'));
+            results.appendChild(noteEl('البحث في الموقع اتحجب'+(lastErr?' ('+lastErr+')':'')+' — دوس «تاب ↗» فوق يفتح البحث في تاب.'));
             return;
           }
           const doc=new DOMParser().parseFromString(html,'text/html');
@@ -213,7 +213,7 @@
           const rows=[...seen.values()]
             .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
             .slice(0,30);
-          if(!rows.length){results.append(rowEl(q,''),noteEl('مفيش نتائج تانية في الموقع للاسم ده.'));return;}
+          if(!rows.length){results.appendChild(noteEl('الاسم ده مش موجود في الموقع.'));return;}
           try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
           rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));
         };
