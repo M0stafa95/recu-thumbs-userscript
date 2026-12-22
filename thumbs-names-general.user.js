@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.57
+// @version      3.2.58
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2215,6 +2215,65 @@ sortGrids();
     window.addEventListener('resize',schedule);
     let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
+  })();
+
+  // Thumbnail harvest from the RENDERED page (after this script injects card
+  // images; raw HTML has no card <img>). Start by adding #rt-harvest=100 to a
+  // recordings list URL (e.g. recu.me Recent + Female). It extracts model,
+  // profile URL and thumbnail URL from each rendered card, follows Next with
+  // a 2.5s pause, and downloads CSV+JSON at the end. Stop button downloads
+  // whatever was collected so far.
+  (function(){
+    if(!IS_RECU||window.top!==window.self)return;
+    const KEY='rtHarvestState';
+    const load=()=>{try{return JSON.parse(sessionStorage.getItem(KEY)||'null');}catch(e){return null;}};
+    const save=s=>{try{sessionStorage.setItem(KEY,JSON.stringify(s));}catch(e){}};
+    const clear=()=>{try{sessionStorage.removeItem(KEY);}catch(e){}};
+    const m=location.hash.match(/rt-harvest=(\d+)/);
+    if(m){save({target:Math.max(1,+m[1]),page:0,rows:[],seen:{}});history.replaceState(null,'',location.pathname+location.search);}
+    let st=load();if(!st)return;
+    if(/\/performer\/|\/video\//.test(location.pathname)){clear();return;}
+    const pill=document.createElement('div');
+    pill.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#111;color:#ffb300;border:1px solid #ffb300;border-radius:10px;padding:10px 14px;font:600 14px system-ui;display:flex;gap:10px;align-items:center;box-shadow:0 8px 25px rgba(0,0,0,.7)';
+    const label=document.createElement('span');const stop=document.createElement('button');
+    stop.textContent='وقف ونزّل';stop.style.cssText='background:#dc2626;color:#fff;border:0;border-radius:6px;padding:6px 10px;font:600 13px system-ui;cursor:pointer';
+    pill.append(label,stop);
+    const show=()=>{label.textContent='حصاد الثامبنايلز: صفحة '+(st.page+1)+'/'+st.target+' • '+st.rows.length+' صف';};
+    const download=(name,text,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);};
+    const finish=()=>{clear();const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+      download('recu-thumbs-'+stamp+'.json',JSON.stringify(st.rows,null,2),'application/json');
+      const cols=['page','model','profile_url','thumbnail_url','source_page'];
+      download('recu-thumbs-'+stamp+'.csv','\ufeff'+[cols.join(',')].concat(st.rows.map(r=>cols.map(c=>'"'+String(r[c]??'').replace(/"/g,'""')+'"').join(','))).join('\n'),'text/csv;charset=utf-8');
+      label.textContent='خلص الحصاد: '+st.rows.length+' صف من '+st.page+' صفحة';stop.remove();setTimeout(()=>pill.remove(),8000);};
+    stop.onclick=finish;
+    const extract=()=>{let added=0;
+      document.querySelectorAll('.rt-card[data-name]').forEach(card=>{
+        const img=card.querySelector('img');const thumb=img&&(img.currentSrc||img.src)||'';
+        if(!thumb||/recu-og|logo/i.test(thumb))return;
+        const name=card.dataset.name;const k=name.toLowerCase()+'|'+thumb;
+        if(st.seen[k])return;st.seen[k]=1;added++;
+        st.rows.push({page:st.page+1,model:name,profile_url:location.origin+'/performer/'+encodeURIComponent(name),thumbnail_url:thumb,source_page:location.href});
+      });return added;};
+    const nextLink=()=>[...document.querySelectorAll('a[href]')].find(a=>/\/page:next\//.test(a.getAttribute('href')||''))||
+      [...document.querySelectorAll('a[href]')].find(a=>/^next/i.test((a.textContent||'').trim()));
+    const runPage=async()=>{
+      if(!document.body){setTimeout(runPage,300);return;}
+      document.body.appendChild(pill);show();
+      // Wait for the grid images to be injected (poll up to 40s).
+      const t0=Date.now();let last=-1,stable=0;
+      while(Date.now()-t0<40000){
+        const n=document.querySelectorAll('.rt-card[data-name] img').length;
+        if(n>0&&n===last){if(++stable>=3)break;}else stable=0;
+        last=n;await new Promise(r=>setTimeout(r,700));
+      }
+      extract();st.page++;save(st);show();
+      if(st.page>=st.target){finish();return;}
+      const nx=nextLink();
+      if(!nx){finish();return;}
+      label.textContent='حصاد الثامبنايلز: خلصت صفحة '+st.page+'/'+st.target+' • '+st.rows.length+' صف — التالية بعد 2.5 ثانية';
+      setTimeout(()=>{location.href=nx.href;},2500);
+    };
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',runPage);else runPage();
   })();
 
   run();
