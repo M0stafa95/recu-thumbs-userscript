@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.66
+// @version      3.2.67
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -332,9 +332,12 @@
       };
       let panel=null;
       const collect=async btn=>{
+        // Pre-open the Recutrans tab synchronously inside the click, or the
+        // popup blocker eats it after the async similar-names fetch.
+        const preTab=window.open('about:blank','_blank');
         const picked=resultCandidates();
         const names=picked.names;
-        if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
+        if(!names.length){if(preTab)preTab.close();status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
         btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;btn.style.display='none';
         if(panel)panel.remove();
         panel=document.createElement('div');
@@ -374,7 +377,10 @@
         // through GM storage, which survives the redirect.
         try{const set=(window.__rtGM&&window.__rtGM.set)||(typeof GM_setValue==='function'?GM_setValue:null);
           if(set)set('rt_collect_names',{names:names,ts:Date.now()});}catch(e){}
-        window.open(ORIGIN+'/performers/type:all/period:all#rt-collect='+encodeURIComponent(JSON.stringify(names)),'_blank');
+        const collectUrl=ORIGIN+'/performers/type:all/period:all#rt-collect='+encodeURIComponent(JSON.stringify(names));
+        if(preTab&&!preTab.closed)preTab.location.href=collectUrl;
+        else window.open(collectUrl,'_blank');
+        if(panel){panel.remove();panel=null;}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
         return;
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
