@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.9
+// @version      3.6.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.9';
+  const RT_VERSION='3.6.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -711,9 +711,11 @@
       };
       const resultCandidates=()=>{
         const byName=new Map();
-        document.querySelectorAll('a[href*="/models/"]').forEach(a=>{
-          const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);if(!m)return;
-          let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+        document.querySelectorAll('a[href*="/models/"],a[data-rt-name]').forEach(a=>{
+          const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+          let n=a.dataset&&a.dataset.rtName||'';
+          if(!n&&m){try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}}
+          if(!n)return;
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
           const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOfLive(a)};
