@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.72
+// @version      3.2.73
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -378,9 +378,7 @@
           window.addEventListener('message',on);
           window.postMessage({__rtReq:1,id:id,url:url,timeout:20000},'*');
         });
-        const variants=n=>{const out=new Set([n]);const s2=n.replace(/[_.-]+$/,'');
-          out.add(s2.replace(/\d+$/,''));out.add(s2.replace(/_/g,''));
-          return [...out].filter(x=>x&&x.length>=2);};
+        const variants=n=>[n]; // names exactly as on the site, in order
         const grid2=document.createElement('div');
         grid2.style.cssText='display:grid2;grid2-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:12px';
         panel.appendChild(grid2);
