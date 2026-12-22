@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.8
+// @version      3.4.9
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.8';
+  const RT_VERSION='3.4.9';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -483,8 +483,11 @@
           if(m){try{name=decodeURIComponent(m[1]);}catch(err){name=m[1];}}
         }
         if(!name){
+          const anyLink=t.closest('a[href]');
+          const linkTxt=anyLink?(anyLink.textContent||'').trim():'';
           const txt=(t.textContent||'').trim();
-          if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))name=txt;
+          if(/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt))name=linkTxt;
+          else if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))name=txt;
         }
         if(!name)return;
         e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
@@ -497,9 +500,10 @@
         if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
         const t=e.target;
         if(!t||!t.closest)return;
-        const link=t.closest('a[href*="/models/"]');
+        const link=t.closest('a[href]');
+        const linkTxt=link?(link.textContent||'').trim():'';
         const txt=(t.textContent||'').trim();
-        if(link||(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img')&&!t.closest('button,input,textarea,select'))){
+        if((link&&(/\/models\//.test(link.getAttribute('href')||'')||/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt)))||(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img')&&!t.closest('button,input,textarea,select'))){
           e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
         }
       },true);
