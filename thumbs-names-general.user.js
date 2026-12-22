@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.2
+// @version      3.3.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.2';
+  const RT_VERSION='3.3.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -729,6 +729,9 @@
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
         const id='job'+Date.now();
+        if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
+          try{window.open(ORIGIN+'/','_blank');}catch(e){}
+        }
         gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
         let stopped=false,started=Date.now();
@@ -748,11 +751,7 @@
         };
         const timer=setInterval(()=>{
           if(stopped){clearInterval(timer);return;}
-          const hb=Number(gmGet('rt-collect-heartbeat')||0);
-          if(Date.now()-hb>6000&&Date.now()-started>3000){
-            note.textContent='محتاج تاب Recutrans مفتوح عشان البحث يعدّي حماية الموقع، والنتائج هتظهر هنا في نفس الصفحة.';
-            note.style.display='block';openBtn.style.display='block';
-          }else if(note.textContent.startsWith('محتاج')){note.style.display='none';openBtn.style.display='none';}
+          note.style.display='none';openBtn.style.display='none';
           let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
           if(!res||res.id!==id)return;
           (res.rows||[]).forEach(renderRow);
