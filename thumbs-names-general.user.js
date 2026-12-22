@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.6
+// @version      3.4.7
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.6';
+  const RT_VERSION='3.4.7';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -470,6 +470,26 @@
         if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
       document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
+      // Clicking a name opens the card too, no need to highlight it.
+      document.addEventListener('click',e=>{
+        if(box&&box.contains(e.target))return;
+        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+        const t=e.target;
+        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all'))return;
+        let name='';
+        const link=t.closest('a[href*="/models/"]');
+        if(link){
+          const m=(link.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+          if(m){try{name=decodeURIComponent(m[1]);}catch(err){name=m[1];}}
+        }
+        if(!name){
+          const txt=(t.textContent||'').trim();
+          if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))name=txt;
+        }
+        if(!name)return;
+        e.preventDefault();e.stopPropagation();
+        open(name,t.getBoundingClientRect());
+      },true);
       if(!IS_CAMGIRL)return;
     }
   }
