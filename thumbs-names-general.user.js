@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.7
+// @version      3.3.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.7';
+  const RT_VERSION='3.3.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -335,11 +335,18 @@
           addEventListener('mousemove',mv);addEventListener('mouseup',up);
           e.preventDefault();
         });
-        const rowEl=(n,meta)=>{
+        const rowEl=(n,meta,thumb)=>{
           const a=document.createElement('a');
           a.href=ORIGIN+'/performer/'+encodeURIComponent(n)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
-          a.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;text-decoration:none;font-size:14px;border-bottom:1px solid #eee';
-          const sp=document.createElement('span');sp.textContent='👤 '+n;sp.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+          a.style.cssText='display:flex;align-items:center;gap:10px;background:#fff;color:#111;padding:6px;text-decoration:none;font-size:14px;border-bottom:1px solid #eee';
+          if(thumb){
+            const wrap=document.createElement('div');
+            wrap.style.cssText='position:relative;width:104px;height:65px;flex:0 0 104px;overflow:hidden;border-radius:5px;background:#222';
+            const im=document.createElement('img');im.loading='lazy';im.referrerPolicy='no-referrer';im.alt=n;
+            im.style.cssText='position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block';
+            im.onerror=()=>wrap.remove();im.src=thumb;wrap.appendChild(im);a.appendChild(wrap);
+          }
+          const sp=document.createElement('span');sp.textContent=(thumb?'':'👤 ')+n;sp.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
           a.appendChild(sp);
           if(meta){const m=document.createElement('span');m.textContent=meta;m.style.cssText='margin-inline-start:auto;color:#666;font-size:12px;white-space:nowrap';a.appendChild(m);}
           a.addEventListener('mouseenter',()=>a.style.background='#eee');
@@ -355,10 +362,10 @@
           title.textContent=q;
           tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
           results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
-          const cacheKey='rt-search-v1:'+q.toLowerCase();
+          const cacheKey='rt-search-v2:'+q.toLowerCase();
           try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
             if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length){
-              results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));return;
+              results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));return;
             }}catch(e){}
           let html=null,lastErr='';
           for(let attempt=0;attempt<2&&!html;attempt++){
@@ -381,14 +388,25 @@
             let meta=(a.textContent||'').replace(/\s+/g,' ').trim();
             meta=meta.replace(n,'').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,'').trim();
             if(meta.length>24||/views?|recordings?|videos?/i.test(meta))meta='';
-            seen.set(n.toLowerCase(),{name:n,meta});
+            let thumb='';
+            const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+            for(const root of roots){
+              for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
+                let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src)){
+                  thumb=src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;break;
+                }
+              }
+              if(thumb)break;
+            }
+            seen.set(n.toLowerCase(),{name:n,meta,thumb});
           });
           const rows=[...seen.values()]
             .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
             .slice(0,30);
           if(!rows.length){results.appendChild(noteEl('الاسم ده مش موجود في الموقع.'));return;}
           try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
-          rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));
+          rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));
         };
         inp.addEventListener('input',()=>{
           clearTimeout(searchTimer);
