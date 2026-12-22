@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.97
+// @version      3.2.98
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.97';
+  const RT_VERSION='3.2.98';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -452,28 +452,12 @@
           cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+') — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو';
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
-        const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
+        const cacheKey='rt-collect-v2:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
-        // Seed cards immediately (image + name) so the panel is never
-        // blank; each seed is removed when its name is verified, or
-        // marked unverified when the site shield blocks the check.
+        // Only accounts verified to exist on the site render as
+        // image cards, progressively as each one is counted.
         const seedEls=new Map();
-        names.forEach(n=>{
-          if(performers.has(normName(n)))return;
-          empty.remove();
-          const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
-          a.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(n);
-          a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222;opacity:.75';
-          const thumb=picked.thumbs[normName(n)]||'';
-          a.innerHTML='<div class="rt-wrap" style="position:relative;width:96px;height:60px;flex:0 0 96px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;display:block"></div><div class="rt-ph" style="width:96px;height:60px;flex:0 0 96px;align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700"></div><span class="rt-cap"></span>';
-          const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
-          ph2.textContent=(n[0]||'?').toUpperCase();im.alt=n;
-          if(thumb){im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=thumb;wrap.style.display='block';ph2.style.display='none';}
-          else{wrap.style.display='none';ph2.style.display='flex';}
-          cap.textContent=n+' — بيتحقق…';
-          seedEls.set(normName(n),a);grid.appendChild(a);
-        });
         const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
         const worker=async()=>{
           while(queue.length){
@@ -499,7 +483,7 @@
                   return mm&&normName(decodeURIComponent(mm[1]))===normName(name);});
                 if(hasVideos||exactLink){
                   const ex=local.get(normName(name));
-                  local.set(normName(name),{name:ex?ex.name:name,thumb:(ex&&ex.thumb)||thumbOf(ld0.body||ld0.documentElement)||picked.thumbs[normName(name)]||'',sheet:!!thumbOf(ld0.body||ld0.documentElement),score:1});
+                  local.set(normName(name),{name:ex?ex.name:name,thumb:(ex&&ex.thumb)||thumbOf(ld0.body||ld0.documentElement)||'',sheet:!!thumbOf(ld0.body||ld0.documentElement),score:1});
                 }
               }catch(e){}
               const found=[...local.values()]
@@ -507,7 +491,7 @@
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
-                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
                   performers.get(nl).aliases.add(name);
                   return x.name;
                 });
@@ -551,8 +535,8 @@
         [...performers.values()].filter(p=>p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
         seedEls.forEach(el=>grid.appendChild(el));
-        prog.textContent='خلص: '+visibleCount()+' حساب موجود'+(seedEls.size?' + '+seedEls.size+' ما اتحققش':'')+' من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
-        if(!visibleCount()&&!seedEls.size){empty.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
+        prog.textContent='خلص: '+visibleCount()+' حساب موجود في الموقع من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+        if(!visibleCount()){empty.textContent=failed?'البحث في الموقع اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
       const mount=()=>{
