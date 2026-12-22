@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.0.7
+// @version      4.0.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.0.7';
+  const RT_VERSION='4.0.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -734,7 +734,7 @@
           if(!isVisible(h))return;
           const meta=cardMeta(h);
           if(meta.distance===null)return;
-          const cand={name:n,distance:meta.distance-10,gender:meta.gender,trap:meta.trap,visible:true,thumb:thumbOfLive(h)};
+          const cand={name:n,distance:meta.distance-10,gender:meta.gender,trap:meta.trap,visible:true,heading:true,thumb:thumbOfLive(h)};
           cand.qualifies=!cand.trap&&cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
           if(!old||(cand.qualifies&&!old.qualifies)||(cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
@@ -746,7 +746,8 @@
           if(/^[A-Za-z0-9_.-]{2,45}$/.test(cn)&&!byName.has(normName(cn)))
             byName.set(normName(cn),{name:cn,distance:0,gender:null,trap:false,visible:true,qualifies:true});}
         const all=[...byName.values()];
-        const withDist=all.filter(c=>c.qualifies&&c.distance!==null&&c.distance!==undefined);
+        const heads=all.filter(c=>c.qualifies&&c.heading);
+        const withDist=heads.length?heads:all.filter(c=>c.qualifies&&c.distance!==null&&c.distance!==undefined);
         const qualifying=(withDist.length?withDist:all.filter(c=>c.qualifies)).sort((x,y)=>(x.distance??99)-(y.distance??99));
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
