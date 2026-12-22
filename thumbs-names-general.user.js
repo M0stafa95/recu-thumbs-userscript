@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.56
+// @version      3.2.57
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2015,15 +2015,19 @@ sortGrids();
     const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
     const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
     const hasRecs=(doc,name)=>{const n=name.toLowerCase();return [...doc.querySelectorAll('a[href]')].some(a=>{const h=(a.getAttribute('href')||'').toLowerCase();return h.includes('/'+n+'/video/')||h.includes('/performer/'+n+'/video/');});};
-    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');};
+    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);const doc=new DOMParser().parseFromString(await r.text(),'text/html');doc.__finalUrl=r.url||url;return doc;};
     async function findLast(name,status){
-      const key='recuLastPage:'+name.toLowerCase();
+      const key='recuLastPageV2:'+name.toLowerCase();
       try{const c=sessionStorage.getItem(key);if(c)return +c;}catch(e){}
       status('⏳ 1');let doc=await fetchDoc(pageUrl(name,1));let lo=Math.max(1,highest(doc,name));
       if(lo>1){status('⏳ '+lo);doc=await fetchDoc(pageUrl(name,lo));const h=highest(doc,name);if(h<=lo&&hasRecs(doc,name)){try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;}lo=Math.max(lo,h);}
+      // The site clamps/redirects out-of-range pages back to the real last
+      // page, so a probe only counts if the final URL is the probed page.
+      // Without this, hasRecs stayed true up to the 10000 cap.
+      const probePage=async n=>{const d=await fetchDoc(pageUrl(name,n));const actual=pageOf(d.__finalUrl||'');if(actual<n)return{ok:false,actual};return{ok:hasRecs(d,name),actual:n};};
       let step=1,hi=null;
-      while(lo<10000){const probe=Math.min(10000,lo+step);status('⏳ '+probe);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,probe)),name);}catch(e){}if(ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}}
-      if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,mid)),name);}catch(e){}if(ok)lo=mid;else hi=mid;}}
+      while(lo<10000){const probe=Math.min(10000,lo+step);status('⏳ '+probe);let r={ok:false};try{r=await probePage(probe);}catch(e){}if(r.actual&&r.actual<probe){lo=Math.max(lo,r.actual);hi=probe;break;}if(r.ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}}
+      if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let r={ok:false};try{r=await probePage(mid);}catch(e){}if(r.actual&&r.actual<mid){lo=Math.max(lo,r.actual);hi=mid;}else if(r.ok)lo=mid;else hi=mid;}}
       try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;
     }
     let lastBusy=false;
