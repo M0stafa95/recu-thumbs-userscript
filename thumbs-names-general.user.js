@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.0.2
+// @version      4.0.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.0.2';
+  const RT_VERSION='4.0.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -46,10 +46,10 @@
         const names=job.names||[];
         const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
         const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
-          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
+          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
           let d=0;const m=Math.min(x.length,y.length);
           for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
-          return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=1.01;};
+          return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
         const thumbOf=a=>{
           const roots=[];let rn=a;for(let i=0;i<5&&rn;i++){roots.push(rn);rn=rn.parentElement;}
           for(const root of roots){
@@ -149,10 +149,10 @@
           document.body.append(title,prog,grid);
           const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
           const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
-            if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
+            if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
             let d=0;const m=Math.min(x.length,y.length);
             for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
-            return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=1.01;};
+            return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
           const thumbOf=a=>{
             const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
             for(const root of roots){
@@ -659,8 +659,8 @@
       };
       const closeName=(a,b)=>{
         const x=normName(a),y=normName(b);if(!x||!y)return false;if(x===y)return true;
-        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
-        return nameSimilarity(x,y)>=1.01;
+        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+        return nameSimilarity(x,y)>=0.70;
       };
       const isVisible=el=>{
         for(let n=el;n&&n!==document.body;n=n.parentElement){
@@ -778,7 +778,7 @@
           cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.counted?' — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو':'');
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
-        const cacheKey='rt-collect-v3:'+names.map(normName).sort().join('|');
+        const cacheKey='rt-collect-v2:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>{if(!(p.existing||p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Only accounts verified to exist on the site render as
