@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.86
+// @version      3.2.87
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,6 +15,7 @@
 
 (function () {
   'use strict';
+  const RT_VERSION='3.2.87';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -114,7 +115,8 @@
         const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
         closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
         closeBtn.addEventListener('click',closeBox);
-        header.append(title,tabLink,closeBtn);
+        const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
+        header.append(title,ver,tabLink,closeBtn);
         box.appendChild(header);(document.body||document.documentElement).appendChild(box);
         header.addEventListener('pointerdown',e=>{
           if(e.target===tabLink||e.target===closeBtn)return;
@@ -140,7 +142,7 @@
           if(ifr)ifr.replaceWith(body);ifr=null;
           const fail=msg=>{if(!box)return;body.textContent='';const d=document.createElement('div');d.textContent=msg+' ';const a=document.createElement('a');a.textContent='افتح البحث في تاب ↗';a.href=searchUrl;a.target='_blank';a.rel='noopener noreferrer';a.style.color='#8ab4f8';d.appendChild(a);body.appendChild(d);};
           let html;
-          try{html=await gmFetch(searchUrl);}catch(e){return fail('البحث فشل.');}
+          try{html=await gmFetch(searchUrl);}catch(e){return fail('البحث فشل ('+String(e&&e.message||e)+').');}
           if(!box)return;
           if(/Security Check|Verifying your connection/i.test(html))return fail('الموقع طلب تحقق.');
           const doc=new DOMParser().parseFromString(html,'text/html');
@@ -363,7 +365,7 @@
         panel=document.createElement('div');
         panel.style.cssText='position:fixed;top:10px;right:10px;width:min(430px,94vw);max-height:94vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:12px;box-sizing:border-box;color:#eee;font:13px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
-        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.color='#ffb300';
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
         close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
@@ -390,7 +392,7 @@
           wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
           cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+') — '+p.videoCount+' فيديو';
         };
-        const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0;
+        const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
@@ -455,7 +457,7 @@
                     if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
                 }catch(e){failed++;}
               }
-            }catch(e){failed++;}
+            }catch(e){failed++;lastErr=String(e&&e.message||e);}
             done++;btn.textContent='بيجمع… '+done+'/'+names.length;
             prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب':'');
           }
@@ -464,7 +466,7 @@
         try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
         [...performers.values()].filter(p=>p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
-        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
         if(!visibleCount()){empty.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
