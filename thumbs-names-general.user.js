@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.95
+// @version      3.2.96
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.95';
+  const RT_VERSION='3.2.96';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -182,9 +182,17 @@
           title.textContent=q;
           tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
           results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
+          const cacheKey='rt-search-v1:'+q.toLowerCase();
+          try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
+            if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length){
+              results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));return;
+            }}catch(e){}
           let html=null,lastErr='';
-          try{html=await gmFetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q));}
-          catch(e){lastErr=String(e&&e.message||e);}
+          for(let attempt=0;attempt<2&&!html;attempt++){
+            try{html=await gmFetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q));}
+            catch(e){lastErr=String(e&&e.message||e);if(attempt===0)await new Promise(r=>setTimeout(r,2500));}
+            if(seq!==searchSeq)return;
+          }
           if(!box||seq!==searchSeq)return;
           results.textContent='';
           if(!html){
@@ -206,6 +214,7 @@
             .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
             .slice(0,30);
           if(!rows.length){results.append(rowEl(q,''),noteEl('مفيش نتائج تانية في الموقع للاسم ده.'));return;}
+          try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
           rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));
         };
         inp.addEventListener('input',()=>{
