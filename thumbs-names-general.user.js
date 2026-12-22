@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.90
+// @version      3.2.91
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.90';
+  const RT_VERSION='3.2.91';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -105,7 +105,7 @@
         closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
         closeBtn.addEventListener('click',closeBox);
         header.append(title,ver,tabLink,closeBtn);
-        ifr=document.createElement('iframe');ifr.src=url;ifr.title='Recutrans search: '+name;
+        ifr=document.createElement('iframe');ifr.referrerPolicy='no-referrer';ifr.src=url;ifr.title='Recutrans search: '+name;
         ifr.style.cssText='border:0;width:100%;height:65px;transition:height 0.15s ease';
         box.append(header,ifr);
         (document.body||document.documentElement).appendChild(box);
