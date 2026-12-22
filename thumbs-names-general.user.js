@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.5
+// @version      3.4.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.5';
+  const RT_VERSION='3.4.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -417,6 +417,7 @@
               try{window.postMessage({__rtOpenTab:1,url:ORIGIN+'/'},'*');opened=true;}catch(e){}
             }
             const jobId='sel'+Date.now();
+            const diag=noteEl('بيجيب الصور…');results.appendChild(diag);
             gmSet('rt-collect-job',JSON.stringify({id:jobId,names:rows.map(r=>r.name),ts:Date.now()}));
             const t0=Date.now();
             const timer=setInterval(()=>{
@@ -426,7 +427,9 @@
                 return;
               }
               let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
-              if(!res||res.id!==jobId)return;
+              const hbAge=Math.round((Date.now()-Number(gmGet('rt-collect-heartbeat')||0))/1000);
+              if(!res||res.id!==jobId){diag.textContent='بيجيب الصور… (تاب الموقع من '+hbAge+' ثانية)';return;}
+              diag.textContent='بيجيب الصور… '+res.done+'/'+res.total+' — '+(res.rows||[]).filter(r=>r.thumb).length+' صورة';
               (res.rows||[]).forEach(wr=>{
                 if(!wr.thumb)return;
                 rows.forEach((r,i)=>{
@@ -440,6 +443,7 @@
               });
               if(res.finished){
                 clearInterval(timer);
+                diag.remove();
                 if(opened)try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}
                 try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
               }
