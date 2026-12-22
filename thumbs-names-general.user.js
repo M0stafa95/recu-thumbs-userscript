@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.77
+// @version      3.2.78
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -384,7 +384,7 @@
         panel.appendChild(grid2);
         const queue=[];names.forEach(n=>variants(n).forEach(v=>queue.push({name:v,source:n,variant:v!==n})));
         queue.sort((a,b)=>(a.variant?1:0)-(b.variant?1:0));
-        const seen=new Set();let checked=0,failed=0,found=0;
+        const seen=new Set();let checked=0,failed=0,found=0,lastErr='';
         for(const item of queue){
           checked++;
           prog.textContent='المرحلة: '+(item.original?'الأسماء الأصلية':'أسماء مشابهة')+' — اتفحص '+checked+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-checked)+(failed?' — فشل '+failed+' طلب':'');
@@ -393,7 +393,7 @@
           let likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');
           if(likes===null){await new Promise(r=>setTimeout(r,5000));
             likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');}
-          if(!likes||likes[0]!=='<'){failed++;prog.textContent+=' — آخر خطأ: '+String(likes).slice(0,60);continue;}
+          if(!likes||likes[0]!=='<'){failed++;lastErr=String(likes).slice(0,80);continue;}
           const vids=(likes.match(/\/video\//g)||[]).length;
           if(!vids){await new Promise(r=>setTimeout(r,800));continue;}
           found++;
@@ -408,7 +408,7 @@
           grid2.appendChild(card);
           await new Promise(r=>setTimeout(r,1200));
         }
-        prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب':'');
+        prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب — آخر خطأ: '+lastErr:'');
         if(!found)grid2.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
         return;
