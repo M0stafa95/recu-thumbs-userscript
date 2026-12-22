@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.58
+// @version      3.2.59
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -309,7 +309,7 @@
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
-          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a)};
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a),url:a.href};
           cand.qualifies=cand.visible&&!cand.trap&&
             cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
@@ -326,8 +326,8 @@
         const qualifying=all.filter(c=>c.qualifies).sort((x,y)=>x.distance-y.distance);
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
-        const picked=qualifying.slice(0,20);
-        return {names:picked.map(c=>c.name),distances:Object.fromEntries(picked.map(c=>[normName(c.name),c.distance])),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
+        const picked=qualifying; // ALL names on the search page, not just top 20
+        return {names:picked.map(c=>c.name),urls:Object.fromEntries(picked.filter(c=>c.url).map(c=>[normName(c.name),c.url])),distances:Object.fromEntries(picked.map(c=>[normName(c.name),c.distance])),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
@@ -345,6 +345,28 @@
         close.onclick=()=>{panel.remove();panel=null;btn.style.display='';};head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
         document.body.appendChild(panel);
+        // Expand: open each result's model page and add its similar-person
+        // names (Persons / Most similar cards) to the search list too.
+        try{
+          const have=new Set(names.map(normName));let addedSimilar=0;
+          for(const n of [...names]){
+            const u=picked.urls&&picked.urls[normName(n)];if(!u)continue;
+            try{
+              const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;
+              const d=new DOMParser().parseFromString(await r.text(),'text/html');
+              d.querySelectorAll('a[href*="/models/"]').forEach(a=>{
+                const mm=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);if(!mm)return;
+                let sn;try{sn=decodeURIComponent(mm[1]);}catch(e){sn=mm[1];}
+                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(sn)||have.has(normName(sn)))return;
+                have.add(normName(sn));names.push(sn);addedSimilar++;
+                picked.distances[normName(sn)]=(picked.distances[normName(n)]||0.9)+0.05;
+                const im=a.querySelector('img');const src=im&&(im.getAttribute('src')||im.getAttribute('data-src'));
+                if(src)picked.thumbs[normName(sn)]=src;
+              });
+            }catch(e){}
+          }
+          if(addedSimilar)prog.textContent+=' — وضفنا '+addedSimilar+' اسم شبيه من كروت المشابهة داخل النتائج';
+        }catch(e){}
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
         const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
         const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
