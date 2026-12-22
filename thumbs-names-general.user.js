@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.78
+// @version      3.2.79
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -390,13 +390,20 @@
           prog.textContent='المرحلة: '+(item.original?'الأسماء الأصلية':'أسماء مشابهة')+' — اتفحص '+checked+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-checked)+(failed?' — فشل '+failed+' طلب':'');
           if(seen.has(normName(item.name))){await new Promise(r=>setTimeout(r,300));continue;}
           seen.add(normName(item.name));
+          const pre=document.createElement('a');
+          pre.href=ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes';pre.target='_blank';
+          pre.style.cssText='display:block;background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:10px;color:#fff;text-decoration:none';
+          const pth=(picked.thumbs&&picked.thumbs[normName(item.name)])||'';
+          pre.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(pth?'<img src="'+pth.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover">':'')+'</div><div style="font-size:16px;font-weight:700;margin-top:8px;word-break:break-word"></div>';
+          pre.lastChild.textContent=item.name+' — جاري التحقق…';
+          grid2.appendChild(pre);
           let likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');
           if(likes===null){await new Promise(r=>setTimeout(r,5000));
             likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');}
-          if(!likes||likes[0]!=='<'){failed++;lastErr=String(likes).slice(0,80);continue;}
+          if(!likes||likes[0]!=='<'){failed++;lastErr=String(likes).slice(0,80);pre.lastChild.textContent=item.name+' — افتح الحساب';continue;}
           const vids=(likes.match(/\/video\//g)||[]).length;
-          if(!vids){await new Promise(r=>setTimeout(r,800));continue;}
-          found++;
+          if(!vids){pre.remove();await new Promise(r=>setTimeout(r,800));continue;}
+          found++;pre.remove();
           const m=likes.match(/https:\/\/[^"' ]*mediafront[^"' ]+/);
           const th=m?m[0].replace(/&amp;/g,'&'):(item.img||'');
           const card=document.createElement('a');
