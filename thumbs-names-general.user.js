@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.75
+// @version      3.2.76
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -310,7 +310,7 @@
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
           const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a),url:a.href};
-          cand.qualifies=cand.visible&&!cand.trap&&
+          cand.qualifies=!cand.trap&&
             cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
           if(!old||(cand.qualifies&&!old.qualifies)||
