@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.87
+// @version      3.2.88
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.87';
+  const RT_VERSION='3.2.88';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -41,8 +41,8 @@
           let parentOrigin='';const claimed=hp.get('o')||'';
           try{const u=new URL(claimed);if((u.protocol==='https:'||u.protocol==='http:')&&u.origin===claimed)parentOrigin=u.origin;}catch(e){}
           if(!parentOrigin){try{parentOrigin=new URL(document.referrer).origin;}catch(e){}}
-          let queued=false;
-          const syncHeight=()=>{if(!parentOrigin||window.parent===window||queued)return;queued=true;requestAnimationFrame(()=>{queued=false;if(document.body)window.parent.postMessage({type:'rtHeight',height:document.body.scrollHeight},parentOrigin);});};
+          let queued=false,ready=false;
+          const syncHeight=()=>{if(!parentOrigin||window.parent===window||queued)return;queued=true;requestAnimationFrame(()=>{queued=false;if(document.body)window.parent.postMessage({type:'rtHeight',height:document.body.scrollHeight,ready:ready},parentOrigin);});};
           if(document.body&&'ResizeObserver' in window)new ResizeObserver(syncHeight).observe(document.body);
           const isolate=inp=>{
             const chain=new Set();let n=inp;while(n){chain.add(n);n=n.parentElement;}
@@ -53,7 +53,7 @@
             syncHeight();
           };
           const type=(inp,text)=>{
-            isolate(inp);inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));inp.click();inp.focus();
+            ready=true;isolate(inp);inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));inp.click();inp.focus();
             let i=0;const step=()=>{const v=text.slice(0,i);inp.value=v;
               inp.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v.slice(-1)}));
               inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:v.slice(-1)}));
@@ -77,7 +77,7 @@
       window.addEventListener('message',e=>{
         if(!ifr||!box||e.origin!==ORIGIN||e.source!==ifr.contentWindow)return;
         if(!e.data||e.data.type!=='rtHeight')return;
-        ifrReady=true;clearTimeout(readyTimer);
+        if(e.data.ready){ifrReady=true;clearTimeout(readyTimer);}
         const h=Number(e.data.height);if(Number.isFinite(h))ifr.style.height=Math.min(420,Math.max(60,h))+'px';
       });
       const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
@@ -138,13 +138,29 @@
           if(!box||ifrReady)return;
           const body=document.createElement('div');
           body.style.cssText='overflow-y:auto;padding:8px';
-          body.textContent='بدوّر…';
           if(ifr)ifr.replaceWith(body);ifr=null;
-          const fail=msg=>{if(!box)return;body.textContent='';const d=document.createElement('div');d.textContent=msg+' ';const a=document.createElement('a');a.textContent='افتح البحث في تاب ↗';a.href=searchUrl;a.target='_blank';a.rel='noopener noreferrer';a.style.color='#8ab4f8';d.appendChild(a);body.appendChild(d);};
-          let html;
-          try{html=await gmFetch(searchUrl);}catch(e){return fail('البحث فشل ('+String(e&&e.message||e)+').');}
+          // Replica of the site search card: filled search box + white
+          // suggestion row. Works even when the site shield blocks the
+          // iframe and cross-origin fetches.
+          const inp=document.createElement('input');inp.value=name;inp.readOnly=true;
+          inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box;margin-bottom:6px';
+          const row=document.createElement('a');
+          row.href=ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes';row.target='_blank';row.rel='noopener noreferrer';
+          row.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;border-radius:4px;text-decoration:none;font-size:14px';
+          row.textContent='👤 '+name;
+          const note=document.createElement('div');
+          note.style.cssText='color:#999;padding:6px 2px 0';
+          note.textContent='بدوّر على نتائج تانية…';
+          body.append(inp,row,note);
+          let html=null,lastErr='';
+          for(const u of [searchUrl,searchUrl.replace(ORIGIN,'https://recu.me')]){
+            try{html=await gmFetch(u);break;}catch(e){lastErr=String(e&&e.message||e);}
+          }
           if(!box)return;
-          if(/Security Check|Verifying your connection/i.test(html))return fail('الموقع طلب تحقق.');
+          if(!html||/Security Check|Verifying your connection|Establishing a secure connection/i.test(html)){
+            note.textContent='الموقع طلب تحقق'+(lastErr?' ('+lastErr+')':'')+' — دوس على الاسم يفتح في تاب.';
+            return;
+          }
           const doc=new DOMParser().parseFromString(html,'text/html');
           const seen=new Map();
           doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
@@ -157,19 +173,18 @@
             if(/recu-og|logo/i.test(src||''))src='';
             seen.set(n.toLowerCase(),{name:n,thumb:src||''});
           });
-          const rows=[...seen.values()].sort((a,b)=>(b.name.toLowerCase()===name.toLowerCase())-(a.name.toLowerCase()===name.toLowerCase())).slice(0,30);
-          if(!rows.length)return fail('مفيش نتائج.');
-          body.textContent='';
-          rows.forEach(row=>{
+          const rows=[...seen.values()].filter(r=>r.name.toLowerCase()!==name.toLowerCase()).slice(0,20);
+          note.remove();
+          rows.forEach(r=>{
             const a=document.createElement('a');
-            a.href=ORIGIN+'/performer/'+encodeURIComponent(row.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+            a.href=ORIGIN+'/performer/'+encodeURIComponent(r.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
             a.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
-            if(row.thumb){const im=document.createElement('img');im.src=row.thumb;im.alt='';im.loading='lazy';im.referrerPolicy='no-referrer';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
-            const sp=document.createElement('span');sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
+            if(r.thumb){const im=document.createElement('img');im.src=r.thumb;im.alt='';im.loading='lazy';im.referrerPolicy='no-referrer';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
+            const sp=document.createElement('span');sp.textContent=r.name;a.appendChild(sp);
             body.appendChild(a);
           });
         };
-        readyTimer=setTimeout(fallback,7000);
+        readyTimer=setTimeout(fallback,6000);
       };
       let suppressClickUntil=0,mouseDown=false,selTimer=0;
       const tryOpenSelection=()=>{
@@ -223,25 +238,27 @@
       const htmlCache=new Map();
       const fetchHtml=url=>{
         if(htmlCache.has(url))return htmlCache.get(url);
-        const viaBridge=()=>new Promise((resolve,reject)=>{
+        const viaBridge=u=>new Promise((resolve,reject)=>{
           const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
           const to=setTimeout(()=>{cleanup();reject(new Error('bridge-timeout'));},25000);
           const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
           const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
             if(d.ok)resolve(String(d.text||''));else reject(new Error((d.err||'http')+' '+d.status));};
           window.addEventListener('message',onMsg);
-          window.postMessage({__rtReq:1,id,url,timeout:20000},'*');
+          window.postMessage({__rtReq:1,id,url:u,timeout:20000},'*');
         });
-        const viaGm=()=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,anonymous:false,
+        const viaGm=u=>new Promise((resolve,reject)=>gmXhr({method:'GET',url:u,timeout:20000,anonymous:false,
           onload:r=>{if(r.status>=200&&r.status<400)resolve(String(r.responseText||''));else reject(new Error('http '+r.status));},
           onerror:r=>reject(new Error('network '+((r&&r.status)||0))),ontimeout:()=>reject(new Error('timeout'))}));
         const once=async()=>{let err;
           for(const fn of [viaBridge,viaGm]){
-            try{const h=await fn();
-              if(/Security Check|Verifying your connection/i.test(h))throw new Error('security');
+           for(const u of [url,url.replace(ORIGIN,'https://recu.me')]){
+            try{const h=await fn(u);
+              if(/Security Check|Verifying your connection|Establishing a secure connection/i.test(h))throw new Error('security');
               if(!h)throw new Error('empty');
               return h;
             }catch(e){err=e;}
+           }
           }
           throw err;};
         const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,1000*(i+1)));}}throw err;})();
@@ -396,6 +413,25 @@
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
           cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+        // Seed cards immediately (image + name) so the panel is never
+        // blank; each seed is removed when its name is verified, or
+        // marked unverified when the site shield blocks the check.
+        const seedEls=new Map();
+        names.forEach(n=>{
+          if(performers.has(normName(n)))return;
+          empty.remove();
+          const a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
+          a.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(n);
+          a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222;opacity:.75';
+          const thumb=picked.thumbs[normName(n)]||'';
+          a.innerHTML='<div class="rt-wrap" style="position:relative;width:96px;height:60px;flex:0 0 96px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;display:block"></div><div class="rt-ph" style="width:96px;height:60px;flex:0 0 96px;align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700"></div><span class="rt-cap"></span>';
+          const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
+          ph2.textContent=(n[0]||'?').toUpperCase();im.alt=n;
+          if(thumb){im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=thumb;wrap.style.display='block';ph2.style.display='none';}
+          else{wrap.style.display='none';ph2.style.display='flex';}
+          cap.textContent=n+' — بيتحقق…';
+          seedEls.set(normName(n),a);grid.appendChild(a);
+        });
         const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
         const worker=async()=>{
           while(queue.length){
@@ -433,6 +469,7 @@
                   performers.get(nl).aliases.add(name);
                   return x.name;
                 });
+              let countFailed=false;
               for(const pname of found){
                 const rec=performers.get(normName(pname));
                 if(rec&&rec.counted)continue;
@@ -455,19 +492,25 @@
                     if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
                     if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
                     if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
-                }catch(e){failed++;}
+                }catch(e){failed++;countFailed=true;lastErr=String(e&&e.message||e);}
               }
-            }catch(e){failed++;lastErr=String(e&&e.message||e);}
+              const seed=seedEls.get(normName(name));
+              if(seed&&!countFailed){seed.remove();seedEls.delete(normName(name));}
+              else if(seed){seed.style.opacity='1';const cap=seed.querySelector('.rt-cap');if(cap)cap.textContent=name+' — ⚠ ما اتحققش، الموقع رفض الطلب ('+lastErr+')';}
+            }catch(e){failed++;lastErr=String(e&&e.message||e);
+              const seed=seedEls.get(normName(name));
+              if(seed){seed.style.opacity='1';const cap=seed.querySelector('.rt-cap');if(cap)cap.textContent=name+' — ⚠ ما اتحققش، الموقع رفض الطلب ('+lastErr+')';}}
             done++;btn.textContent='بيجمع… '+done+'/'+names.length;
-            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب':'');
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
           }
         };
         await worker();
         try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
         [...performers.values()].filter(p=>p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
-        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
-        if(!visibleCount()){empty.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
+        seedEls.forEach(el=>grid.appendChild(el));
+        prog.textContent='خلص: '+visibleCount()+' حساب موجود'+(seedEls.size?' + '+seedEls.size+' ما اتحققش':'')+' من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+        if(!visibleCount()&&!seedEls.size){empty.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
       const mount=()=>{
