@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.71
+// @version      3.2.72
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -379,8 +379,7 @@
           window.postMessage({__rtReq:1,id:id,url:url,timeout:20000},'*');
         });
         const variants=n=>{const out=new Set([n]);const s2=n.replace(/[_.-]+$/,'');
-          out.add(s2.replace(/\d+$/,''));out.add(s2.replace(/_/g,''));out.add(s2+'_');out.add(s2+'1');
-          if(s2.length>3)out.add(s2.slice(0,-1));out.add(s2+s2.slice(-1));
+          out.add(s2.replace(/\d+$/,''));out.add(s2.replace(/_/g,''));
           return [...out].filter(x=>x&&x.length>=2);};
         const grid2=document.createElement('div');
         grid2.style.cssText='display:grid2;grid2-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:12px';
@@ -391,7 +390,9 @@
         for(const item of queue){
           done++;prog.textContent='المرحلة: '+(item.variant?'الصيغ القريبة':'الأسماء الأصلية')+' — اتفحص '+done+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-done)+(failed?' — فشل '+failed+' طلب':'');
           try{
-            const html=await gmText(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name));
+            let html=await gmText(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name));
+            if(html===null){await new Promise(r=>setTimeout(r,5000));
+              html=await gmText(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name));}
             if(html===null){failed++;continue;}
             const doc=new DOMParser().parseFromString(html,'text/html');
             const hits=new Set();
@@ -423,7 +424,7 @@
               grid2.appendChild(card);
             }
           }catch(e){failed++;}
-          await new Promise(r=>setTimeout(r,400));
+          await new Promise(r=>setTimeout(r,1500));
         }
         prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب':'');
         if(!found)grid2.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
