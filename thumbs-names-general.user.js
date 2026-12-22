@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.68
+// @version      3.2.69
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2288,8 +2288,11 @@ sortGrids();
       panel.querySelector('#rt-collect-x').onclick=()=>panel.remove();
       const prog=panel.querySelector('#rt-collect-prog'),grid=panel.querySelector('#rt-collect-grid');
       const queue=[];names.forEach(n=>variants(n).forEach(v=>queue.push({name:v,source:n,variant:v!==n})));
+      queue.sort((a,b)=>(a.variant?1:0)-(b.variant?1:0));
       const seen=new Set(),cards=new Map();let done=0,failed=0,found=0;
-      const thumbOf=doc=>{for(const img of doc.querySelectorAll('img')){const s=img.getAttribute('src')||img.getAttribute('data-src')||'';if(s&&/mediafront|thumb/i.test(s)&&!/logo|og-/i.test(s))return s.startsWith('//')?'https:'+s:s;}return '';};
+      const thumbOf=(doc,html)=>{for(const img of doc.querySelectorAll('img')){const s=img.getAttribute('src')||img.getAttribute('data-src')||'';if(s&&/mediafront|thumb/i.test(s)&&!/logo|og-/i.test(s))return s.startsWith('//')?'https:'+s:s;}
+        const m=String(html||'').match(/https?:\/\/[^\s"'<>\\]*mediafront[^\s"'<>\\]*/i);
+        return m?m[0].replace(/&amp;/g,'&'):'';};
       for(const item of queue){
         done++;prog.textContent='المرحلة: '+(item.variant?'الصيغ القريبة':'الأسماء الأصلية')+' — اتفحص '+done+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-done)+(failed?' — فشل '+failed+' طلب':'');
         try{
@@ -2304,14 +2307,15 @@ sortGrids();
             try{
               const lr=await fetch(location.origin+'/performer/'+encodeURIComponent(hit)+'/likes',{credentials:'same-origin'});
               if(!lr.ok)continue;
-              const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+              const likesHtml=await lr.text();
+              const ld=new DOMParser().parseFromString(likesHtml,'text/html');
               const vids=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>vids.add(a.getAttribute('href')));
               if(!vids.size)continue;
               found++;
               const card=document.createElement('a');card.target='_blank';card.rel='noopener noreferrer';
               card.href=location.origin+'/performer/'+encodeURIComponent(hit)+'/likes';
               card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
-              const th=thumbOf(ld);
+              const th=thumbOf(ld,likesHtml);
               card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
               card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
               grid.appendChild(card);cards.set(norm(hit),card);
