@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.0.0
+// @version      4.0.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.0.0';
+  const RT_VERSION='4.0.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -46,7 +46,7 @@
         const names=job.names||[];
         const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
         const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
-          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=1)return true;
+          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
           let d=0;const m=Math.min(x.length,y.length);
           for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
           return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=1.01;};
@@ -149,7 +149,7 @@
           document.body.append(title,prog,grid);
           const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
           const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
-            if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=1)return true;
+            if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
             let d=0;const m=Math.min(x.length,y.length);
             for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
             return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=1.01;};
@@ -659,7 +659,7 @@
       };
       const closeName=(a,b)=>{
         const x=normName(a),y=normName(b);if(!x||!y)return false;if(x===y)return true;
-        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=1)return true;
+        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=-1)return true;
         return nameSimilarity(x,y)>=1.01;
       };
       const isVisible=el=>{
