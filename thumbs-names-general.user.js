@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.9.1
+// @version      3.9.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.9.1';
+  const RT_VERSION='3.9.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2694,7 +2694,7 @@
       const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen')||'[]'));
       for(let pg=1;pg<=pages;pg++){
         btn.textContent='⏳ بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
-        const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all');
+        const sm=location.pathname.match(/search:([^/]+)/);const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all'+(sm?'/search:'+sm[1]:''));
         const doc=new DOMParser().parseFromString(html,'text/html');
         doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
           const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);
