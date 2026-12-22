@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.3
+// @version      3.4.4
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.3';
+  const RT_VERSION='3.4.4';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -407,28 +407,45 @@
             .slice(0,12);
           if(!rows.length){results.appendChild(noteEl('الاسم ده مش موجود في الموقع.'));return;}
           const rowEls=rows.map(r=>{const el=rowEl(r.name,r.meta,r.thumb);results.appendChild(el);return el;});
-          for(let i=0;i<rows.length;i++){
-            if(rows[i].thumb||!box||seq!==searchSeq)continue;
-            try{
-              const lh=await gmFetch(ORIGIN+'/performer/'+encodeURIComponent(rows[i].name)+'/likes');
-              if(!box||seq!==searchSeq)return;
-              const ld=new DOMParser().parseFromString(lh,'text/html');
-              let th='';
-              ld.querySelectorAll('a[href*="/video/"] img').forEach(im=>{
-                if(th)return;
-                const src=im.currentSrc||im.getAttribute('src')||im.getAttribute('data-src')||'';
-                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank|flag|icon|avatar/i.test(src))
-                  th=src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
-              });
-              if(th){
-                rows[i].thumb=th;
-                const fresh=rowEl(rows[i].name,rows[i].meta,th);
-                rowEls[i].replaceWith(fresh);rowEls[i]=fresh;
+          // Thumbnails come from the site tab worker (same-origin),
+          // because direct cross-origin fetches get shield-blocked.
+          if(rows.some(r=>!r.thumb)){
+            const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+            const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+            let opened=false;
+            if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
+              try{window.postMessage({__rtOpenTab:1,url:ORIGIN+'/'},'*');opened=true;}catch(e){}
+            }
+            const jobId='sel'+Date.now();
+            gmSet('rt-collect-job',JSON.stringify({id:jobId,names:rows.map(r=>r.name),ts:Date.now()}));
+            const t0=Date.now();
+            const timer=setInterval(()=>{
+              if(!box||seq!==searchSeq||Date.now()-t0>90000){
+                clearInterval(timer);
+                if(opened)try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}
+                return;
               }
-            }catch(e){}
-            await new Promise(r=>setTimeout(r,300));
+              let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
+              if(!res||res.id!==jobId)return;
+              (res.rows||[]).forEach(wr=>{
+                if(!wr.thumb)return;
+                rows.forEach((r,i)=>{
+                  if(r.thumb)return;
+                  if(wr.name.toLowerCase()===r.name.toLowerCase()||(wr.aliases||[]).some(a=>a.toLowerCase()===r.name.toLowerCase())){
+                    r.thumb=wr.thumb;
+                    const fresh=rowEl(r.name,r.meta,wr.thumb);
+                    rowEls[i].replaceWith(fresh);rowEls[i]=fresh;
+                  }
+                });
+              });
+              if(res.finished){
+                clearInterval(timer);
+                if(opened)try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}
+                try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
+              }
+            },700);
           }
-          try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
+
         };
         inp.addEventListener('input',()=>{
           clearTimeout(searchTimer);
