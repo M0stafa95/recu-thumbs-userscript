@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.0
+// @version      3.5.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.0';
+  const RT_VERSION='3.5.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -475,6 +475,8 @@
       const nameFromEvent=e=>{
         const t=e.target;
         if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all'))return '';
+        const tagged=t.closest('a[data-rt-name]');
+        if(tagged)return tagged.dataset.rtName;
         const modelsLink=t.closest('a[href*="/models/"]');
         if(modelsLink){
           const m=(modelsLink.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
@@ -512,6 +514,26 @@
       document.addEventListener('pointerdown',onNamePress,true);
       document.addEventListener('mousedown',onNamePress,true);
       document.addEventListener('click',onNamePress,true);
+      // Neutralize name links themselves so the site cannot open
+      // an external room tab from them.
+      const neutralize=()=>{
+        document.querySelectorAll('a[href]').forEach(a=>{
+          if(box&&box.contains(a))return;
+          const txt=(a.textContent||'').trim();
+          const href=a.getAttribute('href')||'';
+          const m=href.match(/\/models\/[^/]+\/([^/?#]+)/);
+          let name='';
+          if(m){try{name=decodeURIComponent(m[1]);}catch(err){name=m[1];}}
+          else if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt))name=txt;
+          if(!name)return;
+          a.dataset.rtName=name;
+          a.removeAttribute('target');
+          a.setAttribute('href','javascript:void(0)');
+        });
+      };
+      neutralize();
+      new MutationObserver(()=>neutralize()).observe(document.documentElement,{childList:true,subtree:true});
+      setInterval(neutralize,2000);
       if(!IS_CAMGIRL)return;
     }
   }
