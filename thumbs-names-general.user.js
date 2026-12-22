@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.5
+// @version      3.5.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.5';
+  const RT_VERSION='3.5.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1313,7 +1313,7 @@
     document.addEventListener('click', onPick, true);
   })();
 
-  const CACHE_KEY = 'performer-info-cache-v8'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
+  const CACHE_KEY = 'performer-info-cache-v9'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
   const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
 
@@ -1402,7 +1402,7 @@
     const u = String(url || '').toLowerCase();
     if (!u || u.startsWith('data:')) return -999;
     let s = bonus || 0;
-    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate/.test(u)) return -999;
+    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|rcoin|r_coins/.test(u)) return -999;
     if (/avatar/.test(u)) s -= 35; // usable last-resort fallback
     if (/thumb|preview|poster|cover|snapshot|screen/.test(u)) s += 30;
     if (/\.(jpe?g|png|webp)(\?|$)/.test(u)) s += 10;
