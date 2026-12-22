@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.63
+// @version      3.2.64
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2324,8 +2324,10 @@ sortGrids();
       // Start button on list pages: hash triggers get stripped by the site
       // security-check redirect, a button on the loaded page cannot be lost.
       if(/\/performer\/|\/video\//.test(location.pathname))return;
-      const mount=()=>{if(!document.body||document.getElementById('rt-harvest-btn'))return;
-        const b=document.createElement('button');b.id='rt-harvest-btn';b.type='button';b.textContent='🌾 حصاد الثامبنايلز';
+      const mount=()=>{if(!document.body)return;
+        const old=document.getElementById('rt-harvest-btn');
+        if(old&&old.dataset.v==='3.2.64')return; if(old)old.remove();
+        const b=document.createElement('button');b.id='rt-harvest-btn';b.dataset.v='3.2.64';b.type='button';b.textContent='🌾 حصاد الثامبنايلز';
         b.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
         b.onclick=()=>{
           if(document.getElementById('rt-harvest-panel'))return;
