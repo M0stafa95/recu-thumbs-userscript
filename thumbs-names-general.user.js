@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.6.3
+// @version      3.6.4
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.6.3';
+  const RT_VERSION='3.6.4';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -86,7 +86,7 @@
           publish(true);return;
         }
         for(const name of names){
-          if(done)await new Promise(r=>setTimeout(r,500));
+          if(done)await new Promise(r=>setTimeout(r,1200));
           try{
             const r=await fetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name),{credentials:'same-origin'});
             if(!r.ok)throw new Error('http '+r.status);
@@ -105,7 +105,7 @@
               publish(false);
               if(!rec.counted){
                 try{
-                  await new Promise(res=>setTimeout(res,400));
+                  await new Promise(res=>setTimeout(res,900));
                   const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(x.name)+'/likes',{credentials:'same-origin'});
                   if(lr.ok){
                     const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
