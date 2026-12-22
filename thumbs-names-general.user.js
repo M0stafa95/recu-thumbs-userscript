@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.6.1
+// @version      3.6.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.6.1';
+  const RT_VERSION='3.6.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -736,7 +736,7 @@
         const qualifying=all.filter(c=>c.qualifies).sort((x,y)=>x.distance-y.distance);
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
-        const picked=qualifying.slice(0,20);
+        const picked=qualifying.slice(0,60);
         return {names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
@@ -859,9 +859,16 @@
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
 
-      const collectInPage=btn=>{
+      const collectInPage=async btn=>{
         if(btn.disabled)return;
-        btn.disabled=true;
+        btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
+        // Expand Show more so collect covers extra results too.
+        for(let i=0;i<10;i++){
+          const more=[...document.querySelectorAll('button,a,div,span')].find(e=>/^▶?\s*Show more results$/i.test((e.textContent||'').trim())&&e.getClientRects().length);
+          if(!more)break;
+          more.click();
+          await new Promise(r=>setTimeout(r,900));
+        }
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){collect(btn);return;}
