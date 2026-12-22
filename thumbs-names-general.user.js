@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.4
+// @version      3.3.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.4';
+  const RT_VERSION='3.3.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -729,9 +729,6 @@
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
         const id='job'+Date.now();
-        if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
-          try{window.open(ORIGIN+'/','_blank');}catch(e){}
-        }
         gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
         let stopped=false,started=Date.now();
