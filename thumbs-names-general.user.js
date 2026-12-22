@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.73
+// @version      3.2.74
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -386,43 +386,27 @@
         queue.sort((a,b)=>(a.variant?1:0)-(b.variant?1:0));
         const seen=new Set();let done=0,failed=0,found=0;
         for(const item of queue){
-          done++;prog.textContent='المرحلة: '+(item.variant?'الصيغ القريبة':'الأسماء الأصلية')+' — اتفحص '+done+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-done)+(failed?' — فشل '+failed+' طلب':'');
-          try{
-            let html=await gmText(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name));
-            if(html===null){await new Promise(r=>setTimeout(r,5000));
-              html=await gmText(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name));}
-            if(html===null){failed++;continue;}
-            const doc=new DOMParser().parseFromString(html,'text/html');
-            const hits=new Set();
-            doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{const mm=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(mm&&(a.getAttribute('href')||'').includes('block=performers'))hits.add(decodeURIComponent(mm[1]));});
-            if(!hits.size)hits.add(item.name);
-            const lev=(a,b)=>{const m=a.length,n=b.length;const d=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);
-              for(let j=0;j<=n;j++)d[0][j]=j;
-              for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
-              return d[m][n];};
-            for(const hit of hits){
-              const nh=normName(hit),ns=normName(item.source),nv=normName(item.name);
-              if(!(nh===nv||nh===ns||nh.includes(ns)||ns.includes(nh)||lev(nh,ns)<=2))continue;
-              if(seen.has(normName(hit)))continue;seen.add(normName(hit));
-              const likesHtml=await gmText(ORIGIN+'/performer/'+encodeURIComponent(hit)+'/likes');
-              if(!likesHtml)continue;
-              const ld=new DOMParser().parseFromString(likesHtml,'text/html');
-              const vids=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>vids.add(a.getAttribute('href')));
-              if(!vids.size)continue;
-              found++;
-              let th=picked.thumbs&&picked.thumbs[normName(item.source)]||'';
-              const mm2=likesHtml.match(/https?:\/\/[^\s"'<>\\]*mediafront[^\s"'<>\\]*/i);
-              if(mm2)th=mm2[0].replace(/&amp;/g,'&');
-              const card=document.createElement('a');card.target='_blank';card.rel='noopener noreferrer';
-              card.href=ORIGIN+'/performer/'+encodeURIComponent(hit)+'/likes';
-              card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
-              const sheet=/\/th\//.test(th);
-              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:'+(sheet?400:100)+'%;height:'+(sheet?400:100)+'%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:16px;font-weight:700;margin-top:8px;word-break:break-word"></div>';
-              card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
-              grid2.appendChild(card);
-            }
-          }catch(e){failed++;}
-          await new Promise(r=>setTimeout(r,1500));
+          checked++;
+          prog.textContent='المرحلة: '+(item.original?'الأسماء الأصلية':'أسماء مشابهة')+' — اتفحص '+checked+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-checked)+(failed?' — فشل '+failed+' طلب':'');
+          if(seen.has(normName(item.name))){await new Promise(r=>setTimeout(r,300));continue;}
+          seen.add(normName(item.name));
+          let likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');
+          if(likes===null){await new Promise(r=>setTimeout(r,5000));
+            likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');}
+          if(likes===null){failed++;continue;}
+          const vids=(likes.match(/\/video\//g)||[]).length;
+          if(!vids){await new Promise(r=>setTimeout(r,800));continue;}
+          found++;
+          const m=likes.match(/https:\/\/[^"' ]*mediafront[^"' ]+/);
+          const th=m?m[0].replace(/&amp;/g,'&'):(item.img||'');
+          const card=document.createElement('a');
+          card.href=ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes';card.target='_blank';
+          card.style.cssText='display:block;background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:10px;color:#fff;text-decoration:none';
+          const sheet=/\/th\//.test(th);
+          card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:'+(sheet?400:100)+'%;height:'+(sheet?400:100)+'%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:16px;font-weight:700;margin-top:8px;word-break:break-word"></div>';
+          card.lastChild.textContent=item.name+' — '+vids+' فيديو';
+          grid2.appendChild(card);
+          await new Promise(r=>setTimeout(r,1200));
         }
         prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب':'');
         if(!found)grid2.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
