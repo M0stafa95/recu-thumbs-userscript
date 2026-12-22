@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.1
+// @version      3.4.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.1';
+  const RT_VERSION='3.4.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -51,9 +51,9 @@
           for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
           return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
         const thumbOf=a=>{
-          const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+          const roots=[];let rn=a;for(let i=0;i<5&&rn;i++){roots.push(rn);rn=rn.parentElement;}
           for(const root of roots){
-            for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
+            for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb],[style*="background"]')){
               let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
               if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
                 return src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
@@ -141,6 +141,7 @@
             for(const root of roots){
               for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
                 let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+                if(!src&&el.getAttribute){const bm=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(bm)src=bm[1];}
                 if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
                   return src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
               }
@@ -403,10 +404,31 @@
           });
           const rows=[...seen.values()]
             .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
-            .slice(0,30);
+            .slice(0,12);
           if(!rows.length){results.appendChild(noteEl('الاسم ده مش موجود في الموقع.'));return;}
+          const rowEls=rows.map(r=>{const el=rowEl(r.name,r.meta,r.thumb);results.appendChild(el);return el;});
+          for(let i=0;i<rows.length;i++){
+            if(rows[i].thumb||!box||seq!==searchSeq)continue;
+            try{
+              const lh=await gmFetch(ORIGIN+'/performer/'+encodeURIComponent(rows[i].name)+'/likes');
+              if(!box||seq!==searchSeq)return;
+              const ld=new DOMParser().parseFromString(lh,'text/html');
+              let th='';
+              ld.querySelectorAll('a[href*="/video/"] img,img').forEach(im=>{
+                if(th)return;
+                const src=im.currentSrc||im.getAttribute('src')||im.getAttribute('data-src')||'';
+                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
+                  th=src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
+              });
+              if(th){
+                rows[i].thumb=th;
+                const fresh=rowEl(rows[i].name,rows[i].meta,th);
+                rowEls[i].replaceWith(fresh);rowEls[i]=fresh;
+              }
+            }catch(e){}
+            await new Promise(r=>setTimeout(r,300));
+          }
           try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
-          rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));
         };
         inp.addEventListener('input',()=>{
           clearTimeout(searchTimer);
