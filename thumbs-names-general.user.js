@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.60
+// @version      3.2.61
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -2336,6 +2336,7 @@ sortGrids();
     stop.onclick=finish;
     const extract=()=>{let added=0;
       document.querySelectorAll('.rt-card[data-name]').forEach(card=>{
+        if(card.dataset.sex==='male'||card.dataset.sex==='trans')return; // Female + Couple only
         const img=card.querySelector('img');const thumb=img&&(img.currentSrc||img.src)||'';
         if(!thumb||/recu-og|logo/i.test(thumb))return;
         const name=card.dataset.name;const k=name.toLowerCase()+'|'+thumb;
