@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.5.2
+// @version      1.5.3
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
@@ -47,7 +47,12 @@
     var onReq = function (ev) {
       var d = ev.data;
       if (d && d.__rtOpenTab === 1 && d.url) {
-        try { workerTab = GM_openInTab(String(d.url), { active: false, insert: true, setParent: true }); } catch (e) {}
+        var now = Date.now();
+        if (workerTab && now - (workerTab._rtOpenedAt || 0) < 10000) return;
+        try {
+          workerTab = GM_openInTab(String(d.url), { active: false, insert: true, setParent: true });
+          if (workerTab) workerTab._rtOpenedAt = now;
+        } catch (e) {}
         return;
       }
       if (d && d.__rtCloseTab === 1) {
