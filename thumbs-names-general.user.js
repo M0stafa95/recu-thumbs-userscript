@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.9.0
+// @version      3.9.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.9.0';
+  const RT_VERSION='3.9.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2473,7 +2473,7 @@
     const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
     const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
     const hasRecs=(doc,name)=>{const n=name.toLowerCase();return [...doc.querySelectorAll('a[href]')].some(a=>{const h=(a.getAttribute('href')||'').toLowerCase();return h.includes('/'+n+'/video/')||h.includes('/performer/'+n+'/video/');});};
-    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');};
+    const fetchDoc=async url=>{const ctl=new AbortController();setTimeout(()=>ctl.abort(),15000);const r=await fetch(url,{credentials:'include',signal:ctl.signal});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');};
     async function findLast(name,status){
       const key='recuLastPage:'+name.toLowerCase();
       
@@ -2689,7 +2689,7 @@
     };
     btn.onclick=async e=>{
       if(busy)return;busy=true;
-      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','30')||'0',10):30;
+      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','5')||'0',10):5;
       if(!pages){busy=false;return;}
       const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen')||'[]'));
       for(let pg=1;pg<=pages;pg++){
