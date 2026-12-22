@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.2
+// @version      3.4.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.2';
+  const RT_VERSION='3.4.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -363,7 +363,7 @@
           title.textContent=q;
           tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
           results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
-          const cacheKey='rt-search-v2:'+q.toLowerCase();
+          const cacheKey='rt-search-v3:'+q.toLowerCase();
           try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
             if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length){
               results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));return;
@@ -414,10 +414,10 @@
               if(!box||seq!==searchSeq)return;
               const ld=new DOMParser().parseFromString(lh,'text/html');
               let th='';
-              ld.querySelectorAll('a[href*="/video/"] img,img').forEach(im=>{
+              ld.querySelectorAll('a[href*="/video/"] img').forEach(im=>{
                 if(th)return;
                 const src=im.currentSrc||im.getAttribute('src')||im.getAttribute('data-src')||'';
-                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
+                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank|flag|icon|avatar/i.test(src))
                   th=src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
               });
               if(th){
