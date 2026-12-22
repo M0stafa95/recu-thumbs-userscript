@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.4.4
+// @version      3.4.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.4.4';
+  const RT_VERSION='3.4.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -363,9 +363,9 @@
           title.textContent=q;
           tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
           results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
-          const cacheKey='rt-search-v3:'+q.toLowerCase();
+          const cacheKey='rt-search-v4:'+q.toLowerCase();
           try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
-            if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length){
+            if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length&&cached.rows.every(r=>r.thumb)){
               results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));return;
             }}catch(e){}
           let html=null,lastErr='';
