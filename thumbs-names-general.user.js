@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.5.7
+// @version      3.5.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.5.7';
+  const RT_VERSION='3.5.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -471,7 +471,7 @@
       // Clicking a name opens the card too, no need to highlight it,
       // and the site's own link must never open another window.
       const nameFromEvent=e=>{
-        if(/^\/search/.test(location.pathname))return ''; // search results open normally
+        if(/^\/search/.test(location.pathname)||/^\/models\/?$/.test(location.pathname))return ''; // search results open normally
         const t=e.target;
         if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all,header,nav'))return '';
         const navLink=t.closest('a[href]');
@@ -521,7 +521,7 @@
       // Neutralize name links themselves so the site cannot open
       // an external room tab from them.
       const neutralize=()=>{
-        if(/^\/search/.test(location.pathname))return;
+        if(/^\/search/.test(location.pathname)||/^\/models\/?$/.test(location.pathname))return;
         document.querySelectorAll('a[href]').forEach(a=>{
           if(box&&box.contains(a))return;
           if(a.closest('header,nav'))return;
