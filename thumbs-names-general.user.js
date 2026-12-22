@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.5
+// @version      3.3.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.5';
+  const RT_VERSION='3.3.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -729,10 +729,14 @@
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
         const id='job'+Date.now();
+        let workerWin=null;
+        if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
+          try{workerWin=window.open(ORIGIN+'/','_blank');if(workerWin){workerWin.blur();window.focus();}}catch(e){}
+        }
         gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
         let stopped=false,started=Date.now();
-        close.onclick=()=>{stopped=true;panel.remove();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        close.onclick=()=>{stopped=true;panel.remove();if(workerWin&&!workerWin.closed)workerWin.close();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
         const renderRow=rec=>{
           let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
           if(!a){
@@ -757,6 +761,7 @@
             :'اتفحص '+res.done+'/'+res.total+' اسم — لقينا '+(res.rows||[]).length+' حساب موجود في الموقع'+(res.failed?' — فشل '+res.failed+' طلب':'');
           if(res.finished){
             clearInterval(timer);
+            if(workerWin&&!workerWin.closed)workerWin.close();
             if(!(res.rows||[]).length){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
             btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
           }
