@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.6.9
+// @version      3.7.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.6.9';
+  const RT_VERSION='3.7.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2688,6 +2688,17 @@
       a.download='recu-thumbs-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
       document.body.appendChild(a);a.click();a.remove();
     };
+    const embed=async rows=>{
+      for(const r of rows){
+        if(r.thumbnail_data)continue;
+        try{
+          const resp=await fetch(r.thumb,{credentials:'omit'});
+          if(!resp.ok)continue;
+          const blob=await resp.blob();
+          r.thumbnail_data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>res('');fr.readAsDataURL(blob);});
+        }catch(e){}
+      }
+    };
     const collectPage=st=>{
       const seen=new Set(st.rows.map(r=>r.name.toLowerCase()));
       document.querySelectorAll('.rt-card').forEach(c=>{
@@ -2717,7 +2728,7 @@
         if(cards.length&&!pending)break;
         await new Promise(r=>setTimeout(r,1000));
       }
-      collectPage(st);st.left--;
+      collectPage(st);await embed(st.rows);st.left--;
       if(st.left>0){
         const nu=nextUrl();
         if(nu){save(st);label();await new Promise(r=>setTimeout(r,1500));location.href=nu;return;}
