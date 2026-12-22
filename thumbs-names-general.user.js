@@ -2715,7 +2715,7 @@
           const img=a&&(a.getAttribute('src')||a.getAttribute('data-src'));
           if(img)rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img});
         }));
-        await sleep(3000+Math.random()*2000);
+        await sleep(250);
       }
       btn.textContent='⏳ بيضمّن الصور…';
       for(let i=0;i<rows.length;i+=1){
