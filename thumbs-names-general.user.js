@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.94
+// @version      3.2.95
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.94';
+  const RT_VERSION='3.2.95';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -92,39 +92,67 @@
         return;
       }
     } else {
-      // Old Recutrans inline card, verbatim: a card next to the selected
-      // name with an iframe of the site search, typed in, showing all
-      // suggestions the site returns. Height fits search box + cards.
-      let box=null,ifr=null;
-      const closeBox=()=>{if(box){box.remove();box=null;ifr=null;}};
-      window.addEventListener('message',e=>{
-        if(e.data&&e.data.rtHeight&&ifr&&box){
-          ifr.style.height=Math.min(400,Math.max(60,e.data.rtHeight))+'px';
-        }
+      // Card next to the selected name that searches the site by name
+      // and shows everything that comes up, like the old inline script.
+      // The site shield blocks its own search inside an iframe in
+      // Brave/Chrome, so the card fetches the site search results
+      // through the wrapper bridge and renders them as the site's
+      // white suggestion rows. Typing in the box searches again.
+      let box=null,searchSeq=0,searchTimer=0;
+      const closeBox=()=>{searchSeq++;clearTimeout(searchTimer);if(box){box.remove();box=null;}};
+      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
+      const gmFetch=url=>new Promise((resolve,reject)=>{
+        const viaBridge=u=>new Promise((res,rej)=>{
+          const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
+          const to=setTimeout(()=>{cleanup();rej(new Error('bridge-timeout'));},15000);
+          const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
+          const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
+            if(d.ok)res(String(d.text||''));else rej(new Error((d.err||'http')+' '+d.status));};
+          window.addEventListener('message',onMsg);
+          window.postMessage({__rtReq:1,id,url:u,timeout:12000},'*');
+        });
+        const viaGm=u=>new Promise((res,rej)=>gmXhr({method:'GET',url:u,timeout:15000,anonymous:false,
+          onload:r=>{if(r.status>=200&&r.status<400)res(String(r.responseText||''));else rej(new Error('http '+r.status));},
+          onerror:r=>rej(new Error('network '+((r&&r.status)||0))),ontimeout:()=>rej(new Error('timeout'))}));
+        (async()=>{let err;
+          for(const u of [url,url.replace(ORIGIN,'https://recu.me')]){
+            for(const fn of [viaBridge,viaGm]){
+              try{const h=await fn(u);
+                if(/Security Check|Verifying your connection|Establishing a secure connection/i.test(h))throw new Error('security');
+                if(h)return resolve(h);
+              }catch(e){err=e;}
+            }
+          }
+          reject(err||new Error('empty'));
+        })();
       });
       const open=(raw,rect)=>{
         const name=String(raw||'').trim().replace(/^@/,'');
         if(!name||name.length>45||name.includes('\n'))return;
-        const url='https://'+HOST+'/#rt='+encodeURIComponent(name);
         closeBox();
         box=document.createElement('div');
-        const top=Math.min(window.innerHeight-200,Math.max(10,rect.bottom+8));
+        const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
         const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
-        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c';
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c;font:12px system-ui;color:#eee';
         const header=document.createElement('div');
-        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;font:12px system-ui;color:#eee;cursor:move;user-select:none';
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;cursor:move;user-select:none';
         const title=document.createElement('b');title.textContent=name;
         title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
         const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
-        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.href=url;tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name);
         tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
         const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
         closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
         closeBtn.addEventListener('click',closeBox);
         header.append(title,ver,tabLink,closeBtn);
-        ifr=document.createElement('iframe');ifr.referrerPolicy='no-referrer';ifr.src=url;ifr.title='Recutrans search: '+name;
-        ifr.style.cssText='border:0;width:100%;height:65px;background:#0d0d0d;transition:height 0.15s ease';
-        box.append(header,ifr);
+        const body=document.createElement('div');body.style.cssText='padding:8px';
+        const inp=document.createElement('input');inp.value=name;inp.autocomplete='off';inp.spellcheck=false;
+        inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box';
+        const results=document.createElement('div');
+        results.style.cssText='margin-top:6px;max-height:320px;overflow-y:auto;border-radius:4px';
+        body.append(inp,results);
+        box.append(header,body);
         (document.body||document.documentElement).appendChild(box);
         header.addEventListener('mousedown',e=>{
           if(e.target===tabLink||e.target===closeBtn)return;
@@ -134,11 +162,67 @@
           addEventListener('mousemove',mv);addEventListener('mouseup',up);
           e.preventDefault();
         });
+        const rowEl=(n,meta)=>{
+          const a=document.createElement('a');
+          a.href=ORIGIN+'/performer/'+encodeURIComponent(n)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;text-decoration:none;font-size:14px;border-bottom:1px solid #eee';
+          const sp=document.createElement('span');sp.textContent='👤 '+n;sp.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+          a.appendChild(sp);
+          if(meta){const m=document.createElement('span');m.textContent=meta;m.style.cssText='margin-inline-start:auto;color:#666;font-size:12px;white-space:nowrap';a.appendChild(m);}
+          a.addEventListener('mouseenter',()=>a.style.background='#eee');
+          a.addEventListener('mouseleave',()=>a.style.background='#fff');
+          return a;
+        };
+        const noteEl=text=>{
+          const d=document.createElement('div');d.textContent=text;
+          d.style.cssText='color:#999;padding:6px 2px 0';return d;
+        };
+        const search=async q=>{
+          const seq=++searchSeq;
+          title.textContent=q;
+          tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
+          results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
+          let html=null,lastErr='';
+          try{html=await gmFetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q));}
+          catch(e){lastErr=String(e&&e.message||e);}
+          if(!box||seq!==searchSeq)return;
+          results.textContent='';
+          if(!html){
+            results.append(rowEl(q,''),noteEl('الموقع طلب تحقق'+(lastErr?' ('+lastErr+')':'')+' — دوس على الاسم يفتح في تاب.'));
+            return;
+          }
+          const doc=new DOMParser().parseFromString(html,'text/html');
+          const seen=new Map();
+          doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+            const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+            let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+            if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||n.toLowerCase()==='request'||seen.has(n.toLowerCase()))return;
+            let meta=(a.textContent||'').replace(/\s+/g,' ').trim();
+            meta=meta.replace(n,'').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,'').trim();
+            if(meta.length>24||/views?|recordings?|videos?/i.test(meta))meta='';
+            seen.set(n.toLowerCase(),{name:n,meta});
+          });
+          const rows=[...seen.values()]
+            .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
+            .slice(0,30);
+          if(!rows.length){results.append(rowEl(q,''),noteEl('مفيش نتائج تانية في الموقع للاسم ده.'));return;}
+          rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta)));
+        };
+        inp.addEventListener('input',()=>{
+          clearTimeout(searchTimer);
+          const q=inp.value.trim();
+          if(q.length<2)return;
+          searchTimer=setTimeout(()=>search(q),350);
+        });
+        inp.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();e.stopPropagation();});
+        search(name);
       };
       document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
       document.addEventListener('mouseup',e=>{
         if(box&&box.contains(e.target))return;
         const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+        const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
+        if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
         const t=String(sel).trim();
         if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
       });
