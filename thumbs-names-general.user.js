@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.64
+// @version      3.2.65
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -370,6 +370,10 @@
         // Cross-origin GM requests to Recutrans fail with network 0, so hand
         // the names to a Recutrans tab where the search runs same-origin.
         prog.textContent='بنفتح التجميع في تاب Recutrans عشان البحث يشتغل من نفس الموقع…';
+        // Security-check redirect strips the hash, so also hand names over
+        // through GM storage, which survives the redirect.
+        try{const set=(window.__rtGM&&window.__rtGM.set)||(typeof GM_setValue==='function'?GM_setValue:null);
+          if(set)set('rt_collect_names',{names:names,ts:Date.now()});}catch(e){}
         window.open(ORIGIN+'/performers/type:all/period:all#rt-collect='+encodeURIComponent(JSON.stringify(names)),'_blank');
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
         return;
@@ -2250,8 +2254,19 @@ sortGrids();
   // fetch is same-origin and works, and render account cards progressively.
   (function(){
     if(!IS_RECU||window.top!==window.self)return;
-    const m=location.hash.match(/rt-collect=([^&]+)/);if(!m)return;
-    let names=[];try{names=JSON.parse(decodeURIComponent(m[1]));}catch(e){}
+    if(!/^\/performers(\/|$)/.test(location.pathname))return;
+    const m=location.hash.match(/rt-collect=([^&]+)/);
+    let names=[];try{if(m)names=JSON.parse(decodeURIComponent(m[1]));}catch(e){}
+    if(!Array.isArray(names)||!names.length){
+      // Hash may have been stripped by the security-check redirect; the
+      // sender also stored the names in GM storage.
+      try{const get=(window.__rtGM&&window.__rtGM.get)||(typeof GM_getValue==='function'?GM_getValue:null);
+        const stored=get?get('rt_collect_names',null):null;
+        if(stored&&Array.isArray(stored.names)&&Date.now()-(stored.ts||0)<10*60*1000)names=stored.names;
+        const del=(window.__rtGM&&window.__rtGM.del)||(typeof GM_deleteValue==='function'?GM_deleteValue:null);
+        if(del&&names.length)del('rt_collect_names');
+      }catch(e){}
+    }
     if(!Array.isArray(names)||!names.length)return;
     history.replaceState(null,'',location.pathname+location.search);
     const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
