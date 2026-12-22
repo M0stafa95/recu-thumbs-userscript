@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.84
+// @version      3.2.85
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -10,10 +10,6 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
-// @connect      recutrans.me
-// @connect      recu.me
-// @connect      camgirlfinder.net
-// @connect      raw.githubusercontent.com
 // @connect      *
 // ==/UserScript==
 
@@ -80,7 +76,7 @@
       const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
       const open=(raw,rect)=>{
         const name=cleanUsername(raw);if(!name)return;
-        const searchUrl=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name);
+        const searchUrl=ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes';
         closeBox();
         box=document.createElement('div');
         const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
@@ -135,7 +131,7 @@
               a.href=ORIGIN+'/performer/'+encodeURIComponent(row.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
               a.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
               if(row.thumb){const im=document.createElement('img');im.src=row.thumb;im.alt='';im.loading='lazy';im.style.cssText='width:56px;height:36px;object-fit:cover;border-radius:4px;background:#222';im.onerror=()=>im.remove();a.appendChild(im);}
-              const sp=document.createElement('div');sp.style.cssText='font-size:18px;font-weight:700;margin-top:10px;word-break:break-word';sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
+              const sp=document.createElement('span');sp.textContent=row.name+(row.name.toLowerCase()===name.toLowerCase()?' ✓':'');a.appendChild(sp);
               body.appendChild(a);
             });
           },
@@ -191,35 +187,12 @@
       const ORIGIN='https://recutrans.me';
       const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
       const htmlCache=new Map();
-      let lastReq=0,lastErr='';const throttle=async()=>{const wait=Math.max(0,lastReq+1000-Date.now());lastReq=Date.now()+wait;if(wait)await new Promise(r=>setTimeout(r,wait));};
-      // Primary: postMessage bridge to wrapper sandbox (primitives only).
-      // Fallbacks: direct GM bridge, then plain fetch. Log last status.
-      const viaBridge=url=>new Promise((resolve,reject)=>{
-        const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
-        const to=setTimeout(()=>{cleanup();reject(new Error('bridge-timeout'));},25000);
-        const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
-        const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
-          if(d.ok)resolve(String(d.text||''));else reject(new Error((d.err||'http')+' '+d.status));};
-        window.addEventListener('message',onMsg);
-        window.postMessage({__rtReq:1,id,url,timeout:20000},'*');
-      });
-      const viaGm=url=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,anonymous:false,
-        onload:r=>{if(r.status>=200&&r.status<400)resolve(String(r.responseText||''));else reject(new Error('http '+r.status));},
-        onerror:r=>reject(new Error('network '+((r&&r.status)||0))),ontimeout:()=>reject(new Error('timeout'))}));
-      // No plain fetch fallback: cross-origin fetch always throws
-      // 'Failed to fetch' and masks the real bridge/GM error.
       const fetchHtml=url=>{
         if(htmlCache.has(url))return htmlCache.get(url);
-        const once=async()=>{await throttle();let err,firstErr='';
-          for(const fn of [viaBridge,viaGm]){
-            try{const h=await fn(url);
-              if(/Security Check|Verifying your connection/i.test(h))throw new Error('security');
-              if(!h)throw new Error('empty');
-              lastErr='';return h;
-            }catch(e){err=e;if(!firstErr)firstErr=String(e&&e.message||e);console.warn('[rt-collect]',url,String(e&&e.message||e));}
-          }
-          lastErr=firstErr;throw new Error(firstErr);};
-        const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,err&&err.message==='security'?4000:1500*(i+1)));}}throw err;})();
+        const once=()=>new Promise((resolve,reject)=>gmXhr({method:'GET',url,timeout:20000,
+          onload:r=>{const h=String(r.responseText||''); if(/Security Check|Verifying your connection/i.test(h))reject(new Error('security')); else resolve(h);},
+          onerror:()=>reject(new Error('network')),ontimeout:()=>reject(new Error('timeout'))}));
+        const pr=(async()=>{let err;for(let i=0;i<3;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)));}}throw err;})();
         htmlCache.set(url,pr);pr.catch(()=>htmlCache.delete(url));return pr;
       };
       const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
@@ -309,7 +282,7 @@
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
-          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a),url:a.href};
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a)};
           cand.qualifies=cand.visible&&!cand.trap&&
             cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
@@ -326,8 +299,8 @@
         const qualifying=all.filter(c=>c.qualifies).sort((x,y)=>x.distance-y.distance);
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
-        const picked=qualifying; // ALL names on the search page, not just top 20
-        return {names:picked.map(c=>c.name),urls:Object.fromEntries(picked.filter(c=>c.url).map(c=>[normName(c.name),c.url])),distances:Object.fromEntries(picked.map(c=>[normName(c.name),c.distance])),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
+        const picked=qualifying.slice(0,20);
+        return {names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
@@ -335,93 +308,24 @@
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
-        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;btn.style.display='none';
+        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
         if(panel)panel.remove();
         panel=document.createElement('div');
-        panel.style.cssText='position:fixed;inset:8px;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:2px solid #ffb300;border-radius:14px;padding:18px;box-sizing:border-box;color:#eee;font:16px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(430px,94vw);max-height:94vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:12px;box-sizing:border-box;color:#eee;font:13px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
-        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.cssText='color:#ffb300;font-size:24px';
-        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:#222;border:1px solid #555;border-radius:8px;color:#eee;cursor:pointer;font-size:24px;padding:4px 14px';
-        close.onclick=()=>{panel.remove();panel=null;btn.style.display='';};head.append(title,close);panel.appendChild(head);
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها';title.style.color='#ffb300';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
         document.body.appendChild(panel);
-        // Expand: open each result's model page and add its similar-person
-        // names (Persons / Most similar cards) to the search list too.
-        try{
-          const have=new Set(names.map(normName));let addedSimilar=0;
-          for(const n of [...names]){
-            const u=picked.urls&&picked.urls[normName(n)];if(!u)continue;
-            try{
-              const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;
-              const d=new DOMParser().parseFromString(await r.text(),'text/html');
-              d.querySelectorAll('a[href*="/models/"]').forEach(a=>{
-                const mm=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);if(!mm)return;
-                let sn;try{sn=decodeURIComponent(mm[1]);}catch(e){sn=mm[1];}
-                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(sn)||have.has(normName(sn)))return;
-                have.add(normName(sn));names.push(sn);addedSimilar++;
-                picked.distances[normName(sn)]=(picked.distances[normName(n)]||0.9)+0.05;
-                const im=a.querySelector('img');const src=im&&(im.getAttribute('src')||im.getAttribute('data-src'));
-                if(src)picked.thumbs[normName(sn)]=src;
-              });
-            }catch(e){}
-          }
-          if(addedSimilar)prog.textContent+=' — وضفنا '+addedSimilar+' اسم شبيه من كروت المشابهة داخل النتائج';
-        }catch(e){}
-        // Cross-origin GM requests to Recutrans fail with network 0, so hand
-        // the names to a Recutrans tab where the search runs same-origin.
-        prog.textContent='بنفتح التجميع في تاب Recutrans عشان البحث يشتغل من نفس الموقع…';
-        // Security-check redirect strips the hash, so also hand names over
-        // through GM storage, which survives the redirect.
-        try{const set=(window.__rtGM&&window.__rtGM.set)||(typeof GM_setValue==='function'?GM_setValue:null);
-          if(set)set('rt_collect_names',{names:names,ts:Date.now()});}catch(e){}
-        window.open(ORIGIN+'/performers/type:all/period:all#rt-collect='+encodeURIComponent(JSON.stringify(names)),'_blank');
-        btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';btn.style.display='';
-        return;
-        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:18px 0 10px;font-size:22px';panel.appendChild(ph);
-        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px';panel.appendChild(grid);
-        const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
-        const visibleCount=()=>[...performers.values()].filter(p=>p.videoCount!==0).length;
-        const relevance=p=>(p.score||0)*100+Math.min(p.videoCount||0,50);
-        const sortGrids=()=>{const recs=[...performers.values()].sort((a,b)=>relevance(b)-relevance(a)||a.name.localeCompare(b.name));
-          recs.forEach(p=>{const el=cardEls.get(normName(p.name));if(el){el.style.display=p.videoCount>0?'block':'none';grid.appendChild(el);}});};
-        const cardEls=new Map();
-        const renderCard=p=>{
-          if(!(p.videoCount>0)){const old=cardEls.get(normName(p.name));if(old){old.remove();cardEls.delete(normName(p.name));}return;}
-          empty.remove();
-          let a=cardEls.get(normName(p.name));
-          if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
-            a.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
-            a.innerHTML='<div class="rt-wrap" style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><div class="rt-ph" style="width:100%;aspect-ratio:16/10;align-items:center;justify-content:center;border-radius:9px;background:#2a2a2a;color:#ffb300;font-size:64px;font-weight:700"></div><div class="rt-cap" style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
-            cardEls.set(normName(p.name),a);grid.appendChild(a);}
-          a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';
-          const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
-          ph2.textContent=(p.name[0]||'?').toUpperCase();
-          const sheet=p.sheet!==false;
-          im.alt=p.name;im.style.width=(sheet?400:100)+'%';im.style.height=(sheet?400:100)+'%';
-          if(p.thumb&&im.dataset.src!==p.thumb){im.dataset.src=p.thumb;im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=p.thumb;}
-          wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
-          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':' — بيتحسب…');sortGrids();
-        };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0;
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
-          cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
-        // Similar-name variants: letter/digit/underscore added or removed.
-        const variantNames=base=>{const out=new Set(),b=base;
-          const add=v=>{if(v&&v.length>=2&&/^[A-Za-z0-9_.-]+$/.test(v)&&normName(v)!==normName(b))out.add(v);};
-          add(b.replace(/[_.-]+$/,''));add(b.replace(/\d+$/,''));add(b.replace(/[_.-]?\d+$/,''));
-          add(b+'_');add(b+'x');add(b+'1');add(b+'69');add(b+'_x');
-          if(b.length>3)add(b.slice(0,-1));
-          add(b.replace(/_/g,''));add(b.replace(/([a-z])\1$/i,'$1'));add(b+b.slice(-1));
-          return [...out].slice(0,8);};
-        const exactQueue=names.map(n=>({name:n,source:n,variant:false}));
-        const variantQueue=[];
-        names.forEach(n=>variantNames(n).forEach(v=>variantQueue.push({name:v,source:n,variant:true})));
-        const queue=[...exactQueue];let phase='الأسماء الأصلية';
-        const totalQueue=exactQueue.length+variantQueue.length;
+          cached.forEach(p=>performers.set(normName(p.name),{name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,aliases:new Set(p.aliases||[])}));}catch(e){}
+        const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
         const worker=async()=>{
           while(queue.length){
-            const item=queue.shift();const name=item.name;
+            const name=queue.shift();
             try{
               const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
               const doc=new DOMParser().parseFromString(html,'text/html');
@@ -451,10 +355,8 @@
                 .filter(x=>performers.has(normName(x.name))||performers.size<40)
                 .map(x=>{
                   const nl=normName(x.name);
-                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,score:0,aliases:new Set()});else if(x.thumb&&!performers.get(nl).thumb)performers.get(nl).thumb=x.thumb;
-                  performers.get(nl).score=Math.max(performers.get(nl).score||0,(item.variant?0.55:1)*x.score-(picked.distances[normName(item.source)]||0)*0.15);
-                  performers.get(nl).aliases.add(item.variant?('صيغة '+name+' ← '+item.source):name);
-                  renderCard(performers.get(nl));
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||picked.thumbs[normName(name)]||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
+                  performers.get(nl).aliases.add(name);
                   return x.name;
                 });
               for(const pname of found){
@@ -478,40 +380,36 @@
                   if(rec){rec.videoCount=seen.size;
                     if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
                     if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
-                    if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
+                    if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;}
                 }catch(e){failed++;}
               }
-            }catch(e){
-              // Fallback: one direct likes request only (no search) for exact names.
-              let recovered=false;
-              if(!item.variant){try{const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes');
-                const ld=new DOMParser().parseFromString(lh,'text/html');
-                const seen=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)seen.add(vm[1]);});
-                if(seen.size){const k=normName(name);const rec=performers.get(k)||{name,thumb:thumbOf(ld.body||ld.documentElement)||'',sheet:true,score:1,aliases:new Set([name])};
-                  rec.videoCount=seen.size;rec.counted=true;performers.set(k,rec);renderCard(rec);recovered=true;}
-              }catch(e2){}}
-              if(!recovered)failed++;
-            }
-            done++;btn.textContent='بيجمع… '+done+'/'+totalQueue;
-            prog.textContent='المرحلة: '+phase+' — اتفحص '+done+'/'+totalQueue+' — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب بعد إعادة المحاولة':'')+(lastErr?' — آخر خطأ: '+lastErr:'')+' — فاضل '+(totalQueue-done);
+            }catch(e){failed++;}
+            done++;btn.textContent='بيجمع… '+done+'/'+names.length;
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+performers.size+' حساب'+(failed?' — فشل '+failed+' طلب':'');
           }
         };
-        prog.textContent='بنجهّز جلسة الموقع…';
-        try{await fetchHtml(ORIGIN+'/');}catch(e){}
-        try{const known=JSON.parse(localStorage.getItem('rt-known-accounts')||'{}');
-          names.forEach(n=>{const k=normName(n),v=known[k];if(v&&v.videoCount>0&&!performers.has(k)){const rec={name:v.name||n,thumb:v.thumb||'',sheet:v.sheet,videoCount:v.videoCount,score:1,counted:true,aliases:new Set([n])};performers.set(k,rec);renderCard(rec);}});}catch(e){}
-        prog.textContent='المرحلة: الأسماء الأصلية — بندوّر…';
-        await Promise.all(Array.from({length:1},()=>worker()));
-        phase='الصيغ القريبة';queue.push(...variantQueue);
-        prog.textContent='خلصنا الأسماء الأصلية، دلوقتي الصيغ القريبة — لقينا '+visibleCount()+' حساب';
-        await Promise.all(Array.from({length:1},()=>worker()));
-        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,score:p.score||0,aliases:[...p.aliases]}))));}catch(e){}
-        try{const known=JSON.parse(localStorage.getItem('rt-known-accounts')||'{}');
-          performers.forEach((v,k)=>{if(v.videoCount>0)known[k]={name:v.name,thumb:v.thumb,sheet:v.sheet,videoCount:v.videoCount};});
-          localStorage.setItem('rt-known-accounts',JSON.stringify(known));}catch(e){}
-        prog.textContent='خلص: '+visibleCount()+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':' (ممكن تحقق موقع)'):'');
-sortGrids();
-        if(!performers.size)empty.textContent='ما لقيناش حسابات مطابقة في الموقع.';
+        await worker();
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
+        prog.textContent='خلص: '+performers.size+' حساب من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب (ممكن تحقق موقع)':'');
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        [...performers.values()].sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
+          const a=document.createElement('a');a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='display:flex;direction:ltr;align-items:center;gap:10px;padding:7px 4px;color:#eee;text-decoration:none;border-bottom:1px solid #222';
+          const wrap=document.createElement('div');
+          wrap.style.cssText='position:relative;width:96px;height:60px;flex:0 0 96px;overflow:hidden;border-radius:5px;background:#222;display:'+(p.thumb?'block':'none');
+          const im=document.createElement('img');im.loading='lazy';im.alt=p.name;im.referrerPolicy='no-referrer';
+          // Contact-sheet thumbs: scale 4x inside overflow-hidden wrap so only first frame shows (one model image).
+          const sheet=p.sheet!==false;
+          im.style.cssText='position:absolute;inset:0;width:'+(sheet?400:100)+'%;height:'+(sheet?400:100)+'%;max-width:none;object-fit:cover;object-position:0 0;display:block';
+          if(p.thumb)im.src=p.thumb;
+          wrap.appendChild(im);
+          const ph2=document.createElement('div');ph2.textContent=(p.name[0]||'?').toUpperCase();
+          ph2.style.cssText='width:96px;height:60px;flex:0 0 96px;display:'+(p.thumb?'none':'flex')+';align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700';
+          im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};
+          a.append(wrap,ph2);
+          const sp=document.createElement('span');sp.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.videoCount!=null?' — '+p.videoCount+' فيديو':'');a.appendChild(sp);panel.appendChild(a);
+        });
+        if(!performers.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات مطابقة في الموقع.';panel.appendChild(d);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
       const mount=()=>{
@@ -2047,19 +1945,15 @@ sortGrids();
     const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
     const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
     const hasRecs=(doc,name)=>{const n=name.toLowerCase();return [...doc.querySelectorAll('a[href]')].some(a=>{const h=(a.getAttribute('href')||'').toLowerCase();return h.includes('/'+n+'/video/')||h.includes('/performer/'+n+'/video/');});};
-    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);const doc=new DOMParser().parseFromString(await r.text(),'text/html');doc.__finalUrl=r.url||url;return doc;};
+    const fetchDoc=async url=>{const r=await fetch(url,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');};
     async function findLast(name,status){
-      const key='recuLastPageV2:'+name.toLowerCase();
+      const key='recuLastPage:'+name.toLowerCase();
       try{const c=sessionStorage.getItem(key);if(c)return +c;}catch(e){}
       status('⏳ 1');let doc=await fetchDoc(pageUrl(name,1));let lo=Math.max(1,highest(doc,name));
       if(lo>1){status('⏳ '+lo);doc=await fetchDoc(pageUrl(name,lo));const h=highest(doc,name);if(h<=lo&&hasRecs(doc,name)){try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;}lo=Math.max(lo,h);}
-      // The site clamps/redirects out-of-range pages back to the real last
-      // page, so a probe only counts if the final URL is the probed page.
-      // Without this, hasRecs stayed true up to the 10000 cap.
-      const probePage=async n=>{const d=await fetchDoc(pageUrl(name,n));const actual=pageOf(d.__finalUrl||'');if(actual<n)return{ok:false,actual};return{ok:hasRecs(d,name),actual:n};};
       let step=1,hi=null;
-      while(lo<10000){const probe=Math.min(10000,lo+step);status('⏳ '+probe);let r={ok:false};try{r=await probePage(probe);}catch(e){}if(r.actual&&r.actual<probe){lo=Math.max(lo,r.actual);hi=probe;break;}if(r.ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}}
-      if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let r={ok:false};try{r=await probePage(mid);}catch(e){}if(r.actual&&r.actual<mid){lo=Math.max(lo,r.actual);hi=mid;}else if(r.ok)lo=mid;else hi=mid;}}
+      while(lo<10000){const probe=Math.min(10000,lo+step);status('⏳ '+probe);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,probe)),name);}catch(e){}if(ok){lo=probe;step*=2;if(probe>=10000)break;}else{hi=probe;break;}}
+      if(hi!==null){while(hi-lo>1){const mid=Math.floor((lo+hi)/2);status('⏳ '+mid);let ok=false;try{ok=hasRecs(await fetchDoc(pageUrl(name,mid)),name);}catch(e){}if(ok)lo=mid;else hi=mid;}}
       try{sessionStorage.setItem(key,String(lo));}catch(e){}return lo;
     }
     let lastBusy=false;
@@ -2247,164 +2141,6 @@ sortGrids();
     window.addEventListener('resize',schedule);
     let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
-  })();
-
-  // Same-origin collect receiver: CamGirlFinder collect opens this page with
-  // #rt-collect=["name",...]; search each name + close variants here, where
-  // fetch is same-origin and works, and render account cards progressively.
-  (function(){
-    if(!IS_RECU||window.top!==window.self)return;
-    if(!/^\/performers(\/|$)/.test(location.pathname))return;
-    const m=location.hash.match(/rt-collect=([^&]+)/);
-    let names=[];try{if(m)names=JSON.parse(decodeURIComponent(m[1]));}catch(e){}
-    if(!Array.isArray(names)||!names.length){
-      // Hash may have been stripped by the security-check redirect; the
-      // sender also stored the names in GM storage.
-      try{const get=(window.__rtGM&&window.__rtGM.get)||(typeof GM_getValue==='function'?GM_getValue:null);
-        const stored=get?get('rt_collect_names',null):null;
-        if(stored&&Array.isArray(stored.names)&&Date.now()-(stored.ts||0)<10*60*1000)names=stored.names;
-        const del=(window.__rtGM&&window.__rtGM.del)||(typeof GM_deleteValue==='function'?GM_deleteValue:null);
-        if(del&&names.length)del('rt_collect_names');
-      }catch(e){}
-    }
-    if(!Array.isArray(names)||!names.length)return;
-    history.replaceState(null,'',location.pathname+location.search);
-    const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-    const variants=n=>{const out=new Set([n]);const s=n.replace(/[_.-]+$/,'');
-      out.add(s.replace(/\d+$/,''));out.add(s.replace(/_/g,''));out.add(s+'_');out.add(s+'1');
-      if(s.length>3)out.add(s.slice(0,-1));out.add(s+s.slice(-1));
-      return [...out].filter(x=>x&&x.length>=2);};
-    const panel=document.createElement('div');
-    panel.style.cssText='position:fixed;inset:8px;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:2px solid #ffb300;border-radius:14px;padding:18px;box-sizing:border-box;color:#eee;font:16px system-ui';
-    panel.innerHTML='<div style="display:flex;align-items:center"><b style="color:#ffb300;font-size:24px">كل أسمائها وحساباتها</b><button id="rt-collect-x" style="margin-inline-start:auto;background:#222;border:1px solid #555;border-radius:8px;color:#eee;cursor:pointer;font-size:24px;padding:4px 14px">✕</button></div><div id="rt-collect-prog" style="margin:10px 0"></div><div id="rt-collect-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px"></div>';
-    const start=async()=>{
-      document.body.appendChild(panel);
-      panel.querySelector('#rt-collect-x').onclick=()=>panel.remove();
-      const prog=panel.querySelector('#rt-collect-prog'),grid=panel.querySelector('#rt-collect-grid');
-      const queue=[];names.forEach(n=>variants(n).forEach(v=>queue.push({name:v,source:n,variant:v!==n})));
-      const seen=new Set(),cards=new Map();let done=0,failed=0,found=0;
-      const thumbOf=doc=>{for(const img of doc.querySelectorAll('img')){const s=img.getAttribute('src')||img.getAttribute('data-src')||'';if(s&&/mediafront|thumb/i.test(s)&&!/logo|og-/i.test(s))return s.startsWith('//')?'https:'+s:s;}return '';};
-      for(const item of queue){
-        done++;prog.textContent='المرحلة: '+(item.variant?'الصيغ القريبة':'الأسماء الأصلية')+' — اتفحص '+done+'/'+queue.length+' — لقينا '+found+' حساب — فاضل '+(queue.length-done)+(failed?' — فشل '+failed+' طلب':'');
-        try{
-          const r=await fetch(location.origin+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(item.name),{credentials:'same-origin'});
-          if(!r.ok)throw new Error('http '+r.status);
-          const doc=new DOMParser().parseFromString(await r.text(),'text/html');
-          const hits=new Set();
-          doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{const mm=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(mm&&(a.getAttribute('href')||'').includes('block=performers'))hits.add(decodeURIComponent(mm[1]));});
-          if(!hits.size)hits.add(item.name);
-          for(const hit of hits){
-            if(seen.has(norm(hit)))continue;seen.add(norm(hit));
-            try{
-              const lr=await fetch(location.origin+'/performer/'+encodeURIComponent(hit)+'/likes',{credentials:'same-origin'});
-              if(!lr.ok)continue;
-              const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
-              const vids=new Set();ld.querySelectorAll('a[href*="/video/"]').forEach(a=>vids.add(a.getAttribute('href')));
-              if(!vids.size)continue;
-              found++;
-              const card=document.createElement('a');card.target='_blank';card.rel='noopener noreferrer';
-              card.href=location.origin+'/performer/'+encodeURIComponent(hit)+'/likes';
-              card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
-              const th=thumbOf(ld);
-              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
-              card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
-              grid.appendChild(card);cards.set(norm(hit),card);
-            }catch(e){failed++;}
-          }
-        }catch(e){failed++;}
-        await new Promise(r=>setTimeout(r,600));
-      }
-      prog.textContent='خلص: '+found+' حساب من '+names.length+' اسم وصيغهم القريبة'+(failed?' — فشل '+failed+' طلب':'');
-      if(!found)grid.innerHTML='<div>ما لقيناش حسابات مطابقة في الموقع.</div>';
-    };
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
-  })();
-
-  // Thumbnail harvest from the RENDERED page (after this script injects card
-  // images; raw HTML has no card <img>). Start by adding #rt-harvest=100 to a
-  // recordings list URL (e.g. recu.me Recent + Female). It extracts model,
-  // profile URL and thumbnail URL from each rendered card, follows Next with
-  // a 2.5s pause, and downloads CSV+JSON at the end. Stop button downloads
-  // whatever was collected so far.
-  (function(){
-    if(!IS_RECU||window.top!==window.self)return;
-    const KEY='rtHarvestState';
-    const load=()=>{try{return JSON.parse(sessionStorage.getItem(KEY)||'null');}catch(e){return null;}};
-    const save=s=>{try{sessionStorage.setItem(KEY,JSON.stringify(s));}catch(e){}};
-    const clear=()=>{try{sessionStorage.removeItem(KEY);}catch(e){}};
-    const m=(location.hash+location.search).match(/rt-harvest=(\d+)/);
-    if(m){save({target:Math.max(1,+m[1]),page:0,rows:[],seen:{}});history.replaceState(null,'',location.pathname);}
-    let st=load();
-    if(!st){
-      // Start button on list pages: hash triggers get stripped by the site
-      // security-check redirect, a button on the loaded page cannot be lost.
-      if(/\/performer\/|\/video\//.test(location.pathname))return;
-      const mount=()=>{if(!document.body)return;
-        const old=document.getElementById('rt-harvest-btn');
-        if(old&&old.dataset.v==='3.2.64')return; if(old)old.remove();
-        const b=document.createElement('button');b.id='rt-harvest-btn';b.dataset.v='3.2.64';b.type='button';b.textContent='🌾 حصاد الثامبنايلز';
-        b.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
-        b.onclick=()=>{
-          if(document.getElementById('rt-harvest-panel'))return;
-          const p=document.createElement('div');p.id='rt-harvest-panel';
-          p.style.cssText='position:fixed;left:16px;bottom:70px;z-index:2147483647;background:#1b1b22;color:#fff;border:1px solid #555;border-radius:10px;padding:12px;font:600 14px system-ui;display:flex;gap:8px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.7)';
-          const label=document.createElement('span');label.textContent='عدد الصفحات';
-          const inp=document.createElement('input');inp.type='number';inp.value='100';inp.min='1';
-          inp.style.cssText='width:80px;padding:8px;border-radius:6px;border:1px solid #777;background:#111;color:#fff;font:700 15px system-ui';
-          const go=document.createElement('button');go.type='button';go.textContent='ابدأ الحصاد';
-          go.style.cssText='background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
-          go.onclick=()=>{const n=parseInt(inp.value,10);if(!n||n<1)return;
-            save({target:n,page:0,rows:[],seen:{}});location.reload();};
-          p.append(label,inp,go);document.body.appendChild(p);inp.focus();inp.select();
-        };
-        document.body.appendChild(b);};
-      if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
-      new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});
-      return;
-    }
-    if(/\/performer\/|\/video\//.test(location.pathname)){clear();return;}
-    const pill=document.createElement('div');
-    pill.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#111;color:#ffb300;border:1px solid #ffb300;border-radius:10px;padding:10px 14px;font:600 14px system-ui;display:flex;gap:10px;align-items:center;box-shadow:0 8px 25px rgba(0,0,0,.7)';
-    const label=document.createElement('span');const stop=document.createElement('button');
-    stop.textContent='وقف ونزّل';stop.style.cssText='background:#dc2626;color:#fff;border:0;border-radius:6px;padding:6px 10px;font:600 13px system-ui;cursor:pointer';
-    pill.append(label,stop);
-    const show=()=>{label.textContent='حصاد الثامبنايلز: صفحة '+(st.page+1)+'/'+st.target+' • '+st.rows.length+' صف';};
-    const download=(name,text,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);};
-    const finish=()=>{clear();const stamp=new Date().toISOString().replace(/[:.]/g,'-');
-      download('recu-thumbs-'+stamp+'.json',JSON.stringify(st.rows,null,2),'application/json');
-      const cols=['page','model','profile_url','thumbnail_url','source_page'];
-      download('recu-thumbs-'+stamp+'.csv','\ufeff'+[cols.join(',')].concat(st.rows.map(r=>cols.map(c=>'"'+String(r[c]??'').replace(/"/g,'""')+'"').join(','))).join('\n'),'text/csv;charset=utf-8');
-      label.textContent='خلص الحصاد: '+st.rows.length+' صف من '+st.page+' صفحة';stop.remove();setTimeout(()=>pill.remove(),8000);};
-    stop.onclick=finish;
-    const extract=()=>{let added=0;
-      document.querySelectorAll('.rt-card[data-name]').forEach(card=>{
-        if(card.dataset.sex==='male'||card.dataset.sex==='trans')return; // Female + Couple only
-        const img=card.querySelector('img');const thumb=img&&(img.currentSrc||img.src)||'';
-        if(!thumb||/recu-og|logo/i.test(thumb))return;
-        const name=card.dataset.name;const k=name.toLowerCase()+'|'+thumb;
-        if(st.seen[k])return;st.seen[k]=1;added++;
-        st.rows.push({page:st.page+1,model:name,profile_url:location.origin+'/performer/'+encodeURIComponent(name),thumbnail_url:thumb,source_page:location.href});
-      });return added;};
-    const nextLink=()=>[...document.querySelectorAll('a[href]')].find(a=>/\/page:next\//.test(a.getAttribute('href')||''))||
-      [...document.querySelectorAll('a[href]')].find(a=>/^next/i.test((a.textContent||'').trim()));
-    const runPage=async()=>{
-      if(!document.body){setTimeout(runPage,300);return;}
-      document.body.appendChild(pill);show();
-      // Wait for the grid images to be injected (poll up to 40s).
-      const t0=Date.now();let last=-1,stable=0;
-      while(Date.now()-t0<40000){
-        const n=document.querySelectorAll('.rt-card[data-name] img').length;
-        if(n>0&&n===last){if(++stable>=3)break;}else stable=0;
-        last=n;await new Promise(r=>setTimeout(r,700));
-      }
-      extract();st.page++;save(st);show();
-      if(st.page>=st.target){finish();return;}
-      const nx=nextLink();
-      if(!nx){finish();return;}
-      label.textContent='حصاد الثامبنايلز: خلصت صفحة '+st.page+'/'+st.target+' • '+st.rows.length+' صف — التالية بعد 2.5 ثانية';
-      setTimeout(()=>{location.href=nx.href;},2500);
-    };
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',runPage);else runPage();
   })();
 
   run();
