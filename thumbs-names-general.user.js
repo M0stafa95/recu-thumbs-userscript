@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.92
+// @version      3.2.93
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.92';
+  const RT_VERSION='3.2.93';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -43,8 +43,21 @@
           const css=document.createElement('style');
           css.textContent='html,body{background:#0d0d0d!important;margin:0!important;overflow:hidden!important}body{padding:8px!important;box-sizing:border-box!important}.search-box{display:flex!important;width:100%!important}.search-box-result{position:static!important;width:100%!important;margin-top:6px!important;max-height:320px!important;overflow-y:auto!important}.search-box-result.show{display:block!important}';
           (document.head||document.documentElement).appendChild(css);
-          const syncHeight=()=>{if(document.body)window.parent.postMessage({rtHeight:document.body.scrollHeight},'*');};
+          const syncHeight=()=>{
+            if(!document.body)return;
+            document.documentElement.style.setProperty('background','#0d0d0d','important');
+            document.body.style.setProperty('background','#0d0d0d','important');
+            let bottom=0,right=0;
+            document.querySelectorAll('.search-box,.search-box-result').forEach(el=>{
+              const r=el.getBoundingClientRect();
+              if(r.height>0){bottom=Math.max(bottom,r.bottom);right=Math.max(right,r.right);}
+            });
+            if(!bottom)bottom=70;
+            window.parent.postMessage({rtHeight:Math.ceil(bottom)+16,rtWidth:Math.ceil(right)+16},'*');
+          };
           if(document.body&&'ResizeObserver' in window)new ResizeObserver(syncHeight).observe(document.body);
+          if(document.body)new MutationObserver(syncHeight).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+          [300,800,1500,2500,4000].forEach(ms=>setTimeout(syncHeight,ms));
           const isolate=inp=>{
             const chain=new Set();let n=inp;while(n){chain.add(n);n=n.parentElement;}
             document.querySelectorAll('body *').forEach(el=>{if(!chain.has(el)&&!el.closest('.search-box-result'))el.style.setProperty('display','none','important');});
@@ -86,7 +99,7 @@
       let popup=null;
       window.addEventListener('message',e=>{
         if(e.data&&e.data.rtHeight&&popup&&!popup.closed){
-          try{popup.resizeTo(320,Math.min(560,Math.max(180,e.data.rtHeight+90)));}catch(err){}
+          try{popup.resizeTo(Math.min(420,Math.max(280,e.data.rtWidth||320)),Math.min(560,Math.max(170,e.data.rtHeight+85)));}catch(err){}
         }
       });
       const open=(raw,rect)=>{
@@ -98,7 +111,7 @@
         if(popup&&!popup.closed){
           try{popup.location.href=url;popup.focus();popup.moveTo(left,top);return;}catch(e){}
         }
-        popup=window.open(url,'rt-search','popup=yes,width=320,height=430,left='+left+',top='+top);
+        popup=window.open(url,'rt-search','popup=yes,width=320,height=300,left='+left+',top='+top);
         if(!popup)window.open(url,'_blank');
       };
       document.addEventListener('mouseup',e=>{
