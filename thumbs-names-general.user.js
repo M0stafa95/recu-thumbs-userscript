@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.9
+// @version      3.4.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.9';
+  const RT_VERSION='3.4.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -747,14 +747,17 @@
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
         const id='job'+Date.now();
-        let workerWin=null;
+        let workerWin=null,workerViaBridge=false;
         if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
-          try{workerWin=window.open(ORIGIN+'/','_blank');if(workerWin){workerWin.blur();window.focus();}}catch(e){}
+          try{window.postMessage({__rtOpenTab:1,url:ORIGIN+'/'},'*');workerViaBridge=true;}catch(e){}
+          if(!workerViaBridge){try{workerWin=window.open(ORIGIN+'/','_blank');if(workerWin){workerWin.blur();window.focus();}}catch(e){}}
         }
+        const closeWorker=()=>{if(workerViaBridge){try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}workerViaBridge=false;}
+          if(workerWin&&!workerWin.closed)workerWin.close();};
         gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
         let stopped=false,started=Date.now();
-        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);if(workerWin&&!workerWin.closed)workerWin.close();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
         const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
         document.addEventListener('mousedown',outsideClose,true);
         close.onclick=closePanel;
@@ -782,7 +785,7 @@
             :'اتفحص '+res.done+'/'+res.total+' اسم — لقينا '+(res.rows||[]).length+' حساب موجود في الموقع'+(res.failed?' — فشل '+res.failed+' طلب':'');
           if(res.finished){
             clearInterval(timer);
-            if(workerWin&&!workerWin.closed)workerWin.close();
+            closeWorker();
             if(!(res.rows||[]).length){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
             btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
           }

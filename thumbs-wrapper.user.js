@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.5.1
+// @version      1.5.2
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
@@ -42,8 +43,18 @@
   // page-realm callbacks into GM_xmlhttpRequest can fail silently.
   // Only primitives cross here; GM call + callbacks stay in sandbox.
   try {
+    var workerTab = null;
     var onReq = function (ev) {
       var d = ev.data;
+      if (d && d.__rtOpenTab === 1 && d.url) {
+        try { workerTab = GM_openInTab(String(d.url), { active: false, insert: true, setParent: true }); } catch (e) {}
+        return;
+      }
+      if (d && d.__rtCloseTab === 1) {
+        try { if (workerTab) workerTab.close(); } catch (e) {}
+        workerTab = null;
+        return;
+      }
       if (!d || d.__rtReq !== 1 || !d.id || !d.url) return;
       var reply = function (ok, status, text, err) {
         var msg = { __rtRes: 1, id: d.id, ok: ok, status: status || 0, text: text || '', err: err || '' };
