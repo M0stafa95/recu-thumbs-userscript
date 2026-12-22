@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.76
+// @version      3.2.77
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -374,7 +374,7 @@
           const to=setTimeout(()=>{window.removeEventListener('message',on);res(null);},25000);
           const on=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;
             clearTimeout(to);window.removeEventListener('message',on);
-            res(d.ok?d.text:null);};
+            res(d.ok?d.text:(d.err||('http '+d.status)));};
           window.addEventListener('message',on);
           window.postMessage({__rtReq:1,id:id,url:url,timeout:20000},'*');
         });
@@ -393,7 +393,7 @@
           let likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');
           if(likes===null){await new Promise(r=>setTimeout(r,5000));
             likes=await gmText(ORIGIN+'/performer/'+encodeURIComponent(item.name)+'/likes');}
-          if(likes===null){failed++;continue;}
+          if(!likes||likes[0]!=='<'){failed++;prog.textContent+=' — آخر خطأ: '+String(likes).slice(0,60);continue;}
           const vids=(likes.match(/\/video\//g)||[]).length;
           if(!vids){await new Promise(r=>setTimeout(r,800));continue;}
           found++;
