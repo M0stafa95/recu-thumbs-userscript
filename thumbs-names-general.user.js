@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.88
+// @version      3.2.89
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.2.88';
+  const RT_VERSION='3.2.89';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -127,31 +127,24 @@
           header.addEventListener('pointermove',mv);header.addEventListener('pointerup',up);header.addEventListener('pointercancel',up);
           e.preventDefault();
         });
-        // Primary: the site's own search box in an iframe, name typed in,
-        // suggestion row below it (the mom_blonde card). If the site answers
-        // with a security check the iframe never signals ready, so fall back
-        // to fetched result rows instead of leaving a blank card.
-        ifr=document.createElement('iframe');ifr.src=frameUrl;ifr.title='Recutrans search: '+name;
-        ifr.style.cssText='border:0;width:100%;height:110px;background:#0d0d0d;transition:height .15s ease';
-        box.appendChild(ifr);
-        const fallback=async()=>{
-          if(!box||ifrReady)return;
-          const body=document.createElement('div');
-          body.style.cssText='overflow-y:auto;padding:8px';
-          if(ifr)ifr.replaceWith(body);ifr=null;
-          // Replica of the site search card: filled search box + white
-          // suggestion row. Works even when the site shield blocks the
-          // iframe and cross-origin fetches.
-          const inp=document.createElement('input');inp.value=name;inp.readOnly=true;
-          inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box;margin-bottom:6px';
-          const row=document.createElement('a');
-          row.href=ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes';row.target='_blank';row.rel='noopener noreferrer';
-          row.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;border-radius:4px;text-decoration:none;font-size:14px';
-          row.textContent='👤 '+name;
-          const note=document.createElement('div');
-          note.style.cssText='color:#999;padding:6px 2px 0';
-          note.textContent='بدوّر على نتائج تانية…';
-          body.append(inp,row,note);
+        // Replica of the site search card, shown immediately: the site
+        // shield blocks the real search box inside an iframe, so never
+        // embed it. Filled search box + white suggestion row, then any
+        // fetched result rows below.
+        const body=document.createElement('div');
+        body.style.cssText='overflow-y:auto;padding:8px';
+        box.appendChild(body);
+        const inp=document.createElement('input');inp.value=name;inp.readOnly=true;
+        inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box;margin-bottom:6px';
+        const row=document.createElement('a');
+        row.href=ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes';row.target='_blank';row.rel='noopener noreferrer';
+        row.style.cssText='display:flex;align-items:center;gap:8px;background:#fff;color:#111;padding:9px 10px;border-radius:4px;text-decoration:none;font-size:14px';
+        row.textContent='👤 '+name;
+        const note=document.createElement('div');
+        note.style.cssText='color:#999;padding:6px 2px 0';
+        note.textContent='بدوّر على نتائج تانية…';
+        body.append(inp,row,note);
+        (async()=>{
           let html=null,lastErr='';
           for(const u of [searchUrl,searchUrl.replace(ORIGIN,'https://recu.me')]){
             try{html=await gmFetch(u);break;}catch(e){lastErr=String(e&&e.message||e);}
@@ -183,8 +176,7 @@
             const sp=document.createElement('span');sp.textContent=r.name;a.appendChild(sp);
             body.appendChild(a);
           });
-        };
-        readyTimer=setTimeout(fallback,6000);
+        })();
       };
       let suppressClickUntil=0,mouseDown=false,selTimer=0;
       const tryOpenSelection=()=>{
@@ -281,6 +273,25 @@
         }
         return '';
       };
+      const thumbOfLive=a=>{
+        // On the live results page pick the biggest real photo in the
+        // card; platform logos/icons are small or named like a platform.
+        let card=a;
+        for(let i=0;i<5&&card.parentElement;i++){
+          card=card.parentElement;
+          if(card.querySelectorAll('a[href*="/models/"]').length>1){card=card.parentElement||card;break;}
+        }
+        const bad=/logo|icon|sprite|chaturbate|stripchat|bongacams|myfreecams|camsoda|livejasmin|flirt4free|streamate|imlive|xlovecam|jerkmate|placeholder|blank/i;
+        let best='',bestArea=0;
+        (card||a).querySelectorAll('img').forEach(im=>{
+          const src=im.currentSrc||im.getAttribute('src')||im.getAttribute('data-src')||'';
+          if(!src||bad.test(src)||bad.test(im.alt||'')||bad.test(im.className||''))return;
+          const r=im.getBoundingClientRect(),area=r.width*r.height;
+          if(r.width<80||area<6000)return;
+          if(area>bestArea){bestArea=area;best=src;}
+        });
+        return best?abs(best):'';
+      };
       const normName=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
       const editDist=(a,b)=>{
         const dp=Array.from({length:b.length+1},(_,i)=>i);
@@ -351,7 +362,7 @@
           let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
           if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
           const meta=cardMeta(a);
-          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOf(a)};
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOfLive(a)};
           cand.qualifies=cand.visible&&!cand.trap&&
             cand.gender!=='male'&&cand.gender!=='trans';
           const key=normName(n),old=byName.get(key);
@@ -407,12 +418,12 @@
           im.alt=p.name;im.style.width=(sheet?400:100)+'%';im.style.height=(sheet?400:100)+'%';
           if(p.thumb&&im.dataset.src!==p.thumb){im.dataset.src=p.thumb;im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=p.thumb;}
           wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
-          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+') — '+p.videoCount+' فيديو';
+          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+') — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو';
         };
         const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
         const cacheKey='rt-collect-v1:'+names.map(normName).sort().join('|');
         try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
-          cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+          cached.forEach(p=>{if(!(p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
         // Seed cards immediately (image + name) so the panel is never
         // blank; each seed is removed when its name is verified, or
         // marked unverified when the site shield blocks the check.
@@ -488,7 +499,7 @@
                     const th=thumbOf(a)||thumbOf(card);
                     if(th&&views>=bestViews){bestViews=views;bestThumb=th;}
                   });
-                  if(rec){rec.videoCount=seen.size;
+                  if(rec){rec.videoCount=seen.size;rec.moreVideos=seen.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
                     if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
                     if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
                     if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
@@ -505,7 +516,7 @@
           }
         };
         await worker();
-        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,aliases:[...p.aliases]}))));}catch(e){}
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,aliases:[...p.aliases]}))));}catch(e){}
         [...performers.values()].filter(p=>p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
         seedEls.forEach(el=>grid.appendChild(el));
