@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.1
+// @version      3.3.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.1';
+  const RT_VERSION='3.3.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -35,6 +35,89 @@
       // (#rt=name) isolate the site search box, type the name, and let
       // the site's own suggestions show everything that comes up.
 
+
+      // Collect worker: a CamGirlFinder panel sends names through GM
+      // storage; this tab searches same-origin (passes the shield) and
+      // writes results back for the panel to render in the same page.
+      const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+      const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+      let lastJobId='';
+      const runJob=async job=>{
+        const names=job.names||[];
+        const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+        const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
+          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+          let d=0;const m=Math.min(x.length,y.length);
+          for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
+          return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
+        const thumbOf=a=>{
+          const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+          for(const root of roots){
+            for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
+              let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+              if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
+                return src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
+            }
+          }
+          return '';
+        };
+        const seen=new Map();let done=0,failed=0,lastErr='';
+        const publish=finished=>gmSet('rt-collect-result',JSON.stringify({
+          id:job.id,done,total:names.length,failed,lastErr,finished:!!finished,
+          rows:[...seen.values()].map(r=>({name:r.name,thumb:r.thumb,aliases:[...r.aliases],
+            videoCount:r.videoCount||0,moreVideos:!!r.moreVideos,counted:!!r.counted}))
+        }));
+        publish(false);
+        for(const name of names){
+          if(done)await new Promise(r=>setTimeout(r,500));
+          try{
+            const r=await fetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name),{credentials:'same-origin'});
+            if(!r.ok)throw new Error('http '+r.status);
+            const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+            const local=new Map();
+            doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+              const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+              let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+              if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!close(n,name)||local.has(norm(n)))return;
+              local.set(norm(n),{name:n,thumb:thumbOf(a)});
+            });
+            for(const x of [...local.values()].slice(0,4)){
+              let rec=seen.get(norm(x.name));
+              if(!rec){rec={name:x.name,thumb:x.thumb,aliases:new Set()};seen.set(norm(x.name),rec);}
+              rec.aliases.add(name);if(x.thumb&&!rec.thumb)rec.thumb=x.thumb;
+              publish(false);
+              if(!rec.counted){
+                try{
+                  await new Promise(res=>setTimeout(res,400));
+                  const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(x.name)+'/likes',{credentials:'same-origin'});
+                  if(lr.ok){
+                    const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+                    const vids=new Set();
+                    ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+                      const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)vids.add(vm[1]);
+                      if(!rec.thumb)rec.thumb=thumbOf(a);
+                    });
+                    rec.videoCount=vids.size;
+                    rec.moreVideos=vids.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
+                    rec.counted=true;publish(false);
+                  }
+                }catch(e){}
+              }
+            }
+          }catch(e){failed++;lastErr=String(e&&e.message||e);}
+          done++;publish(false);
+        }
+        publish(true);
+      };
+      setInterval(()=>{
+        gmSet('rt-collect-heartbeat',String(Date.now()));
+        try{
+          const job=JSON.parse(gmGet('rt-collect-job')||'null');
+          if(job&&job.id&&job.id!==lastJobId&&Date.now()-job.ts<120000){
+            lastJobId=job.id;runJob(job);
+          }
+        }catch(e){}
+      },1000);
       const cm=location.hash.match(/^#rtcollect=(.+)/);
       if(cm){
         const startCollect=async()=>{
@@ -622,17 +705,73 @@
         if(!visibleCount()){empty.textContent=failed?'البحث في الموقع اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
+
+      const collectInPage=btn=>{
+        const picked=resultCandidates();
+        const names=picked.names;
+        if(!names.length){collect(btn);return;}
+        if(panel)panel.remove();
+        panel=document.createElement('div');
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        head.append(title,close);panel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');panel.appendChild(prog);
+        const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#ffb300;display:none';panel.appendChild(note);
+        const openBtn=document.createElement('button');openBtn.type='button';openBtn.textContent='افتح تاب الموقع عشان يبحث';
+        openBtn.style.cssText='display:none;margin-top:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+        openBtn.onclick=()=>{window.open(ORIGIN+'/','_blank');note.textContent='سيب تاب الموقع مفتوح وارجع هنا، النتائج هتظهر في الكارت ده.';openBtn.style.display='none';};
+        panel.appendChild(openBtn);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        const grid=document.createElement('div');panel.appendChild(grid);
+        document.body.appendChild(panel);
+        const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+        const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+        const id='job'+Date.now();
+        gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
+        btn.disabled=true;btn.textContent='بيجمع…';
+        let stopped=false,started=Date.now();
+        close.onclick=()=>{stopped=true;panel.remove();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const renderRow=rec=>{
+          let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
+          if(!a){
+            a=document.createElement('a');a.dataset.name=rec.name;a.target='_blank';a.rel='noopener noreferrer';
+            a.href=ORIGIN+'/performer/'+encodeURIComponent(rec.name)+'/likes';
+            a.style.cssText='display:flex;direction:ltr;align-items:center;gap:14px;padding:10px 6px;color:#eee;text-decoration:none;border-bottom:1px solid #222;font-size:16px';
+            a.innerHTML='<div class="rt-wrap" style="position:relative;width:168px;height:105px;flex:0 0 168px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><span class="rt-cap"></span>';
+            grid.appendChild(a);
+          }
+          const im=a.querySelector('img'),cap=a.querySelector('.rt-cap');
+          if(rec.thumb&&im.dataset.src!==rec.thumb){im.dataset.src=rec.thumb;im.src=rec.thumb;}
+          cap.textContent=rec.name+'  ('+(rec.aliases||[]).join('، ')+')'+(rec.counted?' — '+rec.videoCount+(rec.moreVideos?'+':'')+' فيديو':'');
+        };
+        const timer=setInterval(()=>{
+          if(stopped){clearInterval(timer);return;}
+          const hb=Number(gmGet('rt-collect-heartbeat')||0);
+          if(Date.now()-hb>6000&&Date.now()-started>3000){
+            note.textContent='محتاج تاب Recutrans مفتوح عشان البحث يعدّي حماية الموقع، والنتائج هتظهر هنا في نفس الصفحة.';
+            note.style.display='block';openBtn.style.display='block';
+          }else if(note.textContent.startsWith('محتاج')){note.style.display='none';openBtn.style.display='none';}
+          let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
+          if(!res||res.id!==id)return;
+          (res.rows||[]).forEach(renderRow);
+          prog.textContent=res.finished
+            ?'خلص: '+(res.rows||[]).length+' حساب موجود في الموقع من '+res.total+' اسم'+(res.failed?' — فشل '+res.failed+' طلب'+(res.lastErr?' (آخر خطأ: '+res.lastErr+')':''):'')
+            :'اتفحص '+res.done+'/'+res.total+' اسم — لقينا '+(res.rows||[]).length+' حساب موجود في الموقع'+(res.failed?' — فشل '+res.failed+' طلب':'');
+          if(res.finished){
+            clearInterval(timer);
+            if(!(res.rows||[]).length){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
+            btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+          }
+        },700);
+      };
       const mount=()=>{
         if(!(/^\/(jobs|models)\//.test(location.pathname))||document.getElementById('rt-collect-all')||!document.body)return;
         const btn=document.createElement('button');btn.id='rt-collect-all';btn.type='button';
         btn.textContent='اجمع كل أسمائها وحساباتها';
         btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
-        btn.onclick=()=>{
-          const picked=resultCandidates();
-          if(!picked.names.length){collect(btn);return;}
-          const w=window.open(ORIGIN+'/#rtcollect='+encodeURIComponent(picked.names.join(',')),'rtcollect','width=760,height=900');
-          if(!w)collect(btn);
-        };document.body.appendChild(btn);
+        btn.onclick=()=>collectInPage(btn);document.body.appendChild(btn);
       };
       if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
       new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});
