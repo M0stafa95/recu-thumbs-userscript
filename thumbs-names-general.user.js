@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.9.2
+// @version      3.9.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.9.2';
+  const RT_VERSION='3.9.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2689,7 +2689,7 @@
     };
     btn.onclick=async e=>{
       if(busy)return;busy=true;
-      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','5')||'0',10):5;
+      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','1')||'0',10):1;
       if(!pages){busy=false;return;}
       const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen')||'[]'));
       for(let pg=1;pg<=pages;pg++){
@@ -2707,12 +2707,13 @@
       }
       const rows=[];
       for(let i=0;i<names.length;i+=1){
-        btn.textContent='⏳ بيجيب ثامب '+rows.length+'/'+names.length;
+        btn.textContent='⏳ بيجيب ثامب '+i+'/'+names.length+' (لقى '+rows.length+')';
         await Promise.all(names.slice(i,i+1).map(async name=>{
           const html=await fetchText(location.origin+'/performer/'+encodeURIComponent(name)+'/likes');
           const doc=new DOMParser().parseFromString(html,'text/html');
-          const a=doc.querySelector('a[href*="/video/"] img');
-          const img=a&&(a.getAttribute('src')||a.getAttribute('data-src'));
+          const imgs=[...doc.querySelectorAll('img')];
+          const a=imgs.find(x=>/mediafront|thumb|\.jpg/i.test(x.getAttribute('src')||x.getAttribute('data-src')||''));
+          const img=a&&(a.getAttribute('data-src')||a.getAttribute('src'));
           if(img)rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img});
         }));
         await sleep(250);
