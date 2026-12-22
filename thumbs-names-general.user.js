@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.3.8
+// @version      3.3.9
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.3.8';
+  const RT_VERSION='3.3.9';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -305,8 +305,8 @@
         closeBox();
         box=document.createElement('div');
         const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
-        const left=Math.min(window.innerWidth-280,Math.max(10,rect.left));
-        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:260px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c;font:12px system-ui;color:#eee';
+        const left=Math.min(window.innerWidth-340,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:320px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c;font:12px system-ui;color:#eee';
         const header=document.createElement('div');
         header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;cursor:move;user-select:none';
         const title=document.createElement('b');title.textContent=name;
@@ -341,7 +341,7 @@
           a.style.cssText='display:flex;align-items:center;gap:10px;background:#fff;color:#111;padding:6px;text-decoration:none;font-size:14px;border-bottom:1px solid #eee';
           if(thumb){
             const wrap=document.createElement('div');
-            wrap.style.cssText='position:relative;width:104px;height:65px;flex:0 0 104px;overflow:hidden;border-radius:5px;background:#222';
+            wrap.style.cssText='position:relative;width:150px;height:94px;flex:0 0 150px;overflow:hidden;border-radius:5px;background:#222';
             const im=document.createElement('img');im.loading='lazy';im.referrerPolicy='no-referrer';im.alt=n;
             im.style.cssText='position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block';
             im.onerror=()=>wrap.remove();im.src=thumb;wrap.appendChild(im);a.appendChild(wrap);
