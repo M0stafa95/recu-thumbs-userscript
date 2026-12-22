@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.9.7
+// @version      3.9.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.9.7';
+  const RT_VERSION='3.9.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2721,11 +2721,11 @@
     };
     btn.onclick=async e=>{
       if(busy)return;
-      if(e&&e.altKey){localStorage.removeItem('rt-harvest-seen-v3');btn.textContent='↺ اتمسحت قائمة اللي اتفحصوا v'+RT_VERSION;setTimeout(idle,2500);return;}
+      if(e&&e.altKey){localStorage.removeItem('rt-harvest-seen-v4');btn.textContent='↺ اتمسحت قائمة اللي اتفحصوا v'+RT_VERSION;setTimeout(idle,2500);return;}
       busy=true;
       const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','1')||'0',10):1;
       if(!pages){busy=false;idle();return;}
-      const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen-v3')||'[]'));
+      const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen-v4')||'[]'));
       const queued=new Set();
       for(let pg=1;pg<=pages;pg++){
         btn.textContent='⏳ v'+RT_VERSION+' بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
@@ -2751,9 +2751,17 @@
           const img=pickThumb(doc);
           if(!img){failed++;continue;}
           const row={name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img};
-          const resp=await fetchT(img,{credentials:'include'});
-          if(!resp.ok){failed++;continue;}
-          const bmp=await createImageBitmap(await resp.blob());
+          const blob=await new Promise(res=>{
+            let done=false;const fin=v=>{if(!done){done=true;res(v);}};
+            try{
+              window.__rtGM.xhr({method:'GET',url:img,responseType:'arraybuffer',timeout:15000,
+                onload:r=>fin(r.status>=200&&r.status<400?new Blob([r.response]):null),
+                onerror:()=>fin(null),ontimeout:()=>fin(null),onabort:()=>fin(null)});
+            }catch(e){fin(null);}
+            setTimeout(()=>fin(null),16000);
+          });
+          if(!blob){failed++;continue;}
+          const bmp=await createImageBitmap(blob);
           const scale=Math.min(1,1024/bmp.width);
           const cv=document.createElement('canvas');
           cv.width=Math.max(1,Math.round(bmp.width*scale));
@@ -2763,10 +2771,10 @@
           rows.push(row);
           seen.add(name.toLowerCase()); // only now: success, never on failure
         }catch(err){failed++;}
-        if(i%20===19){try{localStorage.setItem('rt-harvest-seen-v3',JSON.stringify([...seen]));}catch(err){}}
+        if(i%20===19){try{localStorage.setItem('rt-harvest-seen-v4',JSON.stringify([...seen]));}catch(err){}}
         await sleep(250);
       }
-      try{localStorage.setItem('rt-harvest-seen-v3',JSON.stringify([...seen]));}catch(err){}
+      try{localStorage.setItem('rt-harvest-seen-v4',JSON.stringify([...seen]));}catch(err){}
       const blob=new Blob([JSON.stringify(rows,null,1)],{type:'application/json'});
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);
       a.download='recu-thumbs-v'+RT_VERSION+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
