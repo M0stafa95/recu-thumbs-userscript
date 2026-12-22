@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.2.70
+// @version      3.2.71
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -397,7 +397,13 @@
             const hits=new Set();
             doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{const mm=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(mm&&(a.getAttribute('href')||'').includes('block=performers'))hits.add(decodeURIComponent(mm[1]));});
             if(!hits.size)hits.add(item.name);
+            const lev=(a,b)=>{const m=a.length,n=b.length;const d=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);
+              for(let j=0;j<=n;j++)d[0][j]=j;
+              for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+              return d[m][n];};
             for(const hit of hits){
+              const nh=normName(hit),ns=normName(item.source),nv=normName(item.name);
+              if(!(nh===nv||nh===ns||nh.includes(ns)||ns.includes(nh)||lev(nh,ns)<=2))continue;
               if(seen.has(normName(hit)))continue;seen.add(normName(hit));
               const likesHtml=await gmText(ORIGIN+'/performer/'+encodeURIComponent(hit)+'/likes');
               if(!likesHtml)continue;
@@ -411,7 +417,8 @@
               const card=document.createElement('a');card.target='_blank';card.rel='noopener noreferrer';
               card.href=ORIGIN+'/performer/'+encodeURIComponent(hit)+'/likes';
               card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
-              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
+              const sheet=/\/th\//.test(th);
+              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:'+(sheet?400:100)+'%;height:'+(sheet?400:100)+'%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:16px;font-weight:700;margin-top:8px;word-break:break-word"></div>';
               card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
               grid2.appendChild(card);
             }
@@ -2219,7 +2226,8 @@
               card.href=location.origin+'/performer/'+encodeURIComponent(hit)+'/likes';
               card.style.cssText='display:block;direction:ltr;padding:10px;color:#eee;text-decoration:none;border:1px solid #333;border-radius:12px;background:#151515';
               const th=thumbOf(ld,likesHtml);
-              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:18px;font-weight:700;margin-top:10px;word-break:break-word"></div>';
+              const sheet=/\/th\//.test(th);
+              card.innerHTML='<div style="position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;border-radius:9px;background:#222">'+(th?'<img src="'+th.replace(/"/g,'&quot;')+'" style="position:absolute;inset:0;width:'+(sheet?400:100)+'%;height:'+(sheet?400:100)+'%;max-width:none;object-fit:cover;object-position:0 0">':'')+'</div><div style="font-size:16px;font-weight:700;margin-top:8px;word-break:break-word"></div>';
               card.querySelector('div:last-child').textContent=hit+'  ('+item.source+') — '+vids.size+' فيديو';
               grid.appendChild(card);cards.set(norm(hit),card);
             }catch(e){failed++;}
