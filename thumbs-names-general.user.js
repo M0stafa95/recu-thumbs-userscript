@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      3.7.2
+// @version      3.8.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='3.7.2';
+  const RT_VERSION='3.8.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2671,78 +2671,70 @@
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
   })();
 
-  // Harvest: collect name+thumb from performers grid across N pages, download JSON.
+  // Harvest: fetch index pages + performer likes directly, download JSON with embedded thumbs.
   (function(){
     if(!/recutrans\.me|recu\.me/.test(location.hostname))return;
     if(!/\/performers/.test(location.pathname))return;
-    const KEY='rt-harvest-state';
-    const load=()=>{try{return JSON.parse(sessionStorage.getItem(KEY)||'null');}catch(e){return null;}};
-    const save=v=>{try{v?sessionStorage.setItem(KEY,JSON.stringify(v)):sessionStorage.removeItem(KEY);}catch(e){}};
     const btn=document.createElement('button');
-    btn.id='rt-harvest-btn';btn.type='button';
+    btn.id='rt-harvest-btn';btn.type='button';btn.textContent='🌾 احصد الثامب';
     btn.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483646;background:#ffb300;color:#111;border:0;border-radius:10px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5)';
-    const label=()=>{const st=load();btn.textContent=st?'⏳ بيحصد… باقي '+st.left+' صفحة ('+st.rows.length+' اسم)':'🌾 احصد الثامب';};
-    const download=rows=>{
+    let busy=false;
+    const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const fetchText=async url=>{
+      for(let i=0;i<3;i++){
+        try{const r=await fetch(url,{credentials:'include'});if(r.ok)return await r.text();}catch(e){}
+        await sleep(1500);
+      }
+      return '';
+    };
+    btn.onclick=async e=>{
+      if(busy)return;busy=true;
+      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','30')||'0',10):30;
+      if(!pages){busy=false;return;}
+      const names=[],seen=new Set();
+      for(let pg=1;pg<=pages;pg++){
+        btn.textContent='⏳ بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
+        const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all');
+        const doc=new DOMParser().parseFromString(html,'text/html');
+        doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+          const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);
+          if(!m)return;
+          const name=decodeURIComponent(m[1]);
+          if(seen.has(name.toLowerCase()))return;
+          seen.add(name.toLowerCase());names.push(name);
+        });
+        await sleep(600);
+      }
+      const rows=[];
+      for(let i=0;i<names.length;i+=6){
+        btn.textContent='⏳ بيجيب ثامب '+rows.length+'/'+names.length;
+        await Promise.all(names.slice(i,i+6).map(async name=>{
+          const html=await fetchText(location.origin+'/performer/'+encodeURIComponent(name)+'/likes');
+          const doc=new DOMParser().parseFromString(html,'text/html');
+          const a=doc.querySelector('a[href*="/video/"] img');
+          const img=a&&(a.getAttribute('src')||a.getAttribute('data-src'));
+          if(img)rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img});
+        }));
+        await sleep(400);
+      }
+      btn.textContent='⏳ بيضمّن الصور…';
+      for(let i=0;i<rows.length;i+=8){
+        await Promise.all(rows.slice(i,i+8).map(async r=>{
+          try{
+            const resp=await fetch(r.thumb,{credentials:'omit'});
+            if(!resp.ok)return;
+            const blob=await resp.blob();
+            r.thumbnail_data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>res('');fr.readAsDataURL(blob);});
+          }catch(err){}
+        }));
+      }
       const blob=new Blob([JSON.stringify(rows,null,1)],{type:'application/json'});
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);
       a.download='recu-thumbs-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
       document.body.appendChild(a);a.click();a.remove();
+      btn.textContent='✅ خلص الحصاد: '+rows.length+' اسم';busy=false;
     };
-    const embed=async rows=>{
-      for(const r of rows){
-        if(r.thumbnail_data)continue;
-        try{
-          const resp=await fetch(r.thumb,{credentials:'omit'});
-          if(!resp.ok)continue;
-          const blob=await resp.blob();
-          r.thumbnail_data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=()=>res('');fr.readAsDataURL(blob);});
-        }catch(e){}
-      }
-    };
-    const collectPage=st=>{
-      const seen=new Set(st.rows.map(r=>r.name.toLowerCase()));
-      document.querySelectorAll('.rt-card').forEach(c=>{
-        const name=c.dataset.name||'';const img=c.querySelector('img');
-        if(!name||!img||!img.src||seen.has(name.toLowerCase()))return;
-        if(c.dataset.sex&&!/female|couple/.test(c.dataset.sex))return;
-        seen.add(name.toLowerCase());
-        st.rows.push({name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img.src});
-      });
-    };
-    const nextUrl=()=>{
-      const links=[...document.querySelectorAll('a[href]')];
-      const nxt=links.find(a=>/^(next|›|»)$/i.test((a.textContent||'').trim()));
-      if(nxt)return nxt.href;
-      const m=location.pathname.match(/page:(\d+)|\/page\/(\d+)/);
-      const cur=m?+(m[1]||m[2]):1;
-      const cand=links.find(a=>new RegExp('page:'+(cur+1)+'\\b|/page/'+(cur+1)+'\\b').test(a.getAttribute('href')||''));
-      return cand?cand.href:null;
-    };
-    let running=false;
-    const step=async()=>{
-      const st=load();if(!st||running)return;running=true;label();
-      // wait for grid thumbs to settle (max 60s)
-      for(let i=0;i<25;i++){
-        const cards=[...document.querySelectorAll('.rt-card')];
-        const pending=cards.filter(c=>c.dataset.thumb==='loading').length;
-        if(cards.length&&pending<=cards.length*0.2)break;
-        await new Promise(r=>setTimeout(r,1000));
-      }
-      collectPage(st);st.left--;
-      if(st.left>0){
-        const nu=nextUrl();
-        if(nu){save(st);label();await new Promise(r=>setTimeout(r,1500));location.href=nu;return;}
-      }
-      save(null);btn.textContent='⏳ بيضمّن الصور…';await embed(st.rows);download(st.rows);btn.textContent='✅ خلص الحصاد: '+st.rows.length+' اسم';
-      running=false;
-    };
-    btn.onclick=e=>{
-      if(load()){save(null);label();return;}
-      const n=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','30')||'0',10):30;
-      if(!n||n<1)return;
-      save({left:n,rows:[]});label();step();
-    };
-    const mount=()=>{if(document.body&&!document.getElementById('rt-harvest-btn')){document.body.appendChild(btn);label();if(load())step();}};
+    const mount=()=>{if(document.body&&!document.getElementById('rt-harvest-btn'))document.body.appendChild(btn);};
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
     setInterval(mount,3000);
   })();
