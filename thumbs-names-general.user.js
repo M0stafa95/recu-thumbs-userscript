@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.2.5
+// @version      4.2.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.2.5';
+  const RT_VERSION='4.2.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2807,7 +2807,7 @@
   // Similar Recordings beside video
   (()=>{if(!/\/video\//.test(location.pathname))return;
     const move=()=>{const h=[...document.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));if(!h||h.dataset.rtMoved)return;
-      let sec=h;for(let i=0;i<5&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelectorAll('a[href*="/video/"]').length>=2)break;}
+      let sec=h.parentElement;if(sec&&sec.querySelectorAll('a[href*="/video/"]').length<2)sec=sec.parentElement;if(!sec||sec===document.body||sec.querySelector('video'))return;
       h.dataset.rtMoved='1';sec.style.cssText='position:fixed;top:70px;right:10px;width:330px;max-height:calc(100vh - 80px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';
       document.body.appendChild(sec);sec.id='rt-similar';let tb=document.getElementById('rt-similar-toggle');if(!tb){tb=document.createElement('button');tb.id='rt-similar-toggle';tb.textContent='Similar 👁';tb.style.cssText='position:fixed;top:70px;right:350px;z-index:10000;background:#f60;color:#fff;border:0;border-radius:999px;padding:8px 14px;cursor:pointer';tb.onclick=()=>{sec.style.display=sec.style.display==='none'?'':'none';};document.body.appendChild(tb);}sec.querySelectorAll('*').forEach(e=>{e.style.maxWidth='100%';});};
     setInterval(move,1000);move();})();
