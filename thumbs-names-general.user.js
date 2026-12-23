@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.4.5
+// @version      4.4.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.4.5';
+  const RT_VERSION='4.4.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2672,10 +2672,7 @@
       const show=isVideo()||!!performer();
       let top=document.getElementById('recu-actions-top'),bottom=document.getElementById('recu-actions-bottom');
       if(!show){top&&top.remove();bottom&&bottom.remove();return;}
-      bottom=/\/video\//.test(location.pathname)?null:makeStack('recu-actions-bottom');
-      bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
-      bottom.querySelector('.recu-down-btn').style.display='none'; // bottom RecuDown removed
-      bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'none':'';
+      if(/\/video\//.test(location.pathname)){bottom&&bottom.remove();bottom=null;}else{bottom=makeStack('recu-actions-bottom');bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='';}
       const a=anchorEl();
       if(isVideo()&&a){const r=a.getBoundingClientRect();
         if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.left=Math.max(8,r.left+12)+'px';cam.style.top=Math.max(8,r.top+12)+'px';cam.style.fontSize='22px';cam.style.padding='6px 10px';top.style.bottom='auto';top.style.display='flex';}
