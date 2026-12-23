@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.1
+// @version      4.9.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.1';
+  const RT_VERSION='4.9.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2898,8 +2898,36 @@
         else if(/^(Recordings of .+|Recommended|Similar|See all|Comment|Leave your comment|Leave a comment.*|Post Comment|Details|Comments|Report)$/i.test(t)&&!e.closest('[data-rt-similar-src]'))hideBlock(e,'');
       });
     };
+    // Performer page: hide the "<name>'s Clips" section entirely
+    // (heading, clip cards and its See all). Download panel untouched.
+    const hideClips=()=>{
+      if(parts[0]!=='performer')return;
+      document.querySelectorAll('h1,h2,h3,h4,h5').forEach(h=>{
+        const t=(h.textContent||'').replace(/\s+/g,' ').trim();
+        if(!/['’]s Clips$/i.test(t))return;
+        let el=h;
+        while(el.parentElement&&el.parentElement!==document.body){
+          const p=el.parentElement;
+          if(p.matches('main,header,nav,footer'))break;
+          if(p.querySelectorAll('h1,h2,h3,h4,h5').length>1)break;
+          if(p.querySelector('video'))break;
+          if(p.querySelectorAll('a[href*="/video/"]').length>6)break;
+          el=p;
+        }
+        if(el!==h){el.style.setProperty('display','none','important');return;}
+        h.style.setProperty('display','none','important');
+        let n=h.nextElementSibling;
+        while(n&&!/^H[1-5]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
+          if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>6)break;
+          const next=n.nextElementSibling;
+          n.style.setProperty('display','none','important');
+          n=next;
+        }
+      });
+    };
     const tick=()=>{
       if(!document.body)return;
+      hideClips();
       if(isVideo){
         const sec=sectionOf(document);
         if(sec){
