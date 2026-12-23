@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.24
+// @version      4.9.25
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.24';
+  const RT_VERSION='4.9.25';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1828,18 +1828,30 @@
     if(cols===1&&rows===1)return null;
     return{cols,rows};
   }catch(e){return 'tainted';}}
-  function bestTileDataUrl(img){
+  function bestTileDataUrl(img,src){
     const W=img.naturalWidth,H=img.naturalHeight;if(!W||!H)return null;
     const sheet=document.createElement('canvas');sheet.width=W;sheet.height=H;
     const sctx=sheet.getContext('2d',{willReadFrequently:true});
     try{sctx.drawImage(img,0,0);}catch(e){return null;}
     // One picture per card, never the assembled sheet: crop the clearest
     // single tile of the most-viewed recording's sheet (or the profile
-    // image when that is the candidate). Seam detection decides the grid;
-    // a genuinely single frame stays whole.
+    // image when that is the candidate). Seam detection refines the grid,
+    // but it must never veto the crop: contiguous storyboard frames can
+    // have weak seams, detection then returns null, and the old code
+    // returned the WHOLE sheet as a "single" image -- that is why cards
+    // stayed grids. Recording thumbs on this site are 4x4 sheets (the
+    // morning-working CSS crop assumed exactly that), so an inconclusive
+    // detection defaults to 4x4. Only known single-image sources (profile
+    // avatar / live thumb / og) stay whole.
     const g=detectSheetGrid(img);
     if(g==='tainted')return null;
-    const cols=g?g.cols:1, rows=g?g.rows:1;
+    const singleSrc=/avatar|mmcdn\.com\/riw?\//i.test(String(src||''));
+    let cols=g?g.cols:(singleSrc?1:4), rows=g?g.rows:(singleSrc?1:4);
+    // A sheet's total ratio equals a tile's (16:9), so cols==rows; if
+    // detection found only one direction, infer the other instead of
+    // cropping a full-width strip across a seam.
+    if(cols===1&&rows>1)cols=rows;
+    if(rows===1&&cols>1)rows=cols;
     const tw=Math.floor(W/cols),th=Math.floor(H/rows);
     let best=null;
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
@@ -2059,7 +2071,7 @@
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
                     const showSingle = (dataUrl) => { img.removeAttribute('style'); img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); };
-                    const dataUrl = bestTileDataUrl(img);
+                    const dataUrl = bestTileDataUrl(img,src);
                     if (dataUrl) { showSingle(dataUrl); }
                     else {
                       // Canvas extraction fails on cross-origin sheets
@@ -2079,7 +2091,7 @@
                           onload:(r)=>{ const b=r&&r.response; if(!b||b.size<500){cssCrop();return;}
                             const fr=new FileReader();
                             fr.onload=()=>{ const im2=new Image();
-                              im2.onload=()=>{ const du=bestTileDataUrl(im2); if(du)showSingle(du); else cssCrop(); };
+                              im2.onload=()=>{ const du=bestTileDataUrl(im2,src); if(du)showSingle(du); else cssCrop(); };
                               im2.onerror=cssCrop; im2.src=fr.result; };
                             fr.onerror=cssCrop; fr.readAsDataURL(b); },
                           onerror:cssCrop, ontimeout:cssCrop });
