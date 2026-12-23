@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.11
+// @version      4.9.12
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.11';
+  const RT_VERSION='4.9.12';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2538,7 +2538,7 @@
       card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
-      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.11</div></div></div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.12</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
@@ -2553,21 +2553,55 @@
       // restored afterwards) until a frame is captured.
       (function captureThumb(){
         const th=card.querySelector('#rp-thumb');let done=false,tries=0;
-        const show=src=>{if(done||!document.body.contains(th))return;done=true;const img=document.createElement('img');img.src=src;img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);};
+        const show=src=>{if(done||!src||!document.body.contains(th))return false;done=true;const img=document.createElement('img');img.src=src;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);return true;};
+        // Verify a candidate actually loads (broken poster/og used to leave
+        // a blank box and block every later fallback). Storyboard grids are
+        // centre-cropped to one cell so the panel shows a single frame.
+        const showCandidate=url=>new Promise(res=>{
+          if(done||!url)return res(false);
+          let abs;try{abs=new URL(url,location.href).href;}catch(e){return res(false);}
+          if(/logo|recu-og|warning/i.test(abs))return res(false);
+          const img=new Image();
+          img.onload=()=>{if(done||!img.naturalWidth)return res(false);
+            try{const ratio=img.naturalWidth/img.naturalHeight;
+              if(ratio>2.2||ratio<0.9){const cols=ratio>2.2?Math.max(2,Math.round(ratio*9/16)):1,rows=ratio<0.9?Math.max(2,Math.round(16/(9*ratio))):1;
+                const cw=img.naturalWidth/cols,ch=img.naturalHeight/rows,c=document.createElement('canvas');c.width=320;c.height=180;
+                c.getContext('2d').drawImage(img,cw*Math.floor(cols/2),ch*Math.floor(rows/2),cw,ch,0,0,320,180);
+                return res(show(c.toDataURL('image/jpeg',.85)));}}catch(e){}
+            res(show(abs));};
+          img.onerror=async()=>{ // referrer/CORS-blocked: fetch bytes via GM
+            try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
+              if(!req)return res(false);
+              req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;
+                if(!b||b.size<500)return res(false);
+                const fr=new FileReader();fr.onload=()=>res(show(fr.result));fr.onerror=()=>res(false);fr.readAsDataURL(b);},
+                onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};
+          img.src=abs;
+        });
+        const candidates=()=>{const out=[],seen=new Set();
+          const push=u=>{if(u&&!seen.has(u)){seen.add(u);out.push(u);}};
+          const vv=videoEl()||v;if(vv)push(vv.poster);
+          document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],meta[property="og:image:secure_url"]').forEach(m=>push(m.content));
+          document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{try{const j=JSON.parse(sc.textContent);(Array.isArray(j)?j:[j]).forEach(o=>{if(o&&o.thumbnailUrl)push(Array.isArray(o.thumbnailUrl)?o.thumbnailUrl[0]:o.thumbnailUrl);});}catch(e){}});
+          const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];
+          try{performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))).slice(-8).forEach(push);}catch(e){}
+          [...document.querySelectorAll('img')].filter(i=>{const r=i.getBoundingClientRect();return r.width>200&&r.height>100;})
+            .sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)
+            .slice(0,6).forEach(i=>push(i.currentSrc||i.src));
+          return out;};
+        const fallback=async()=>{for(const u of candidates()){if(done)return;if(await showCandidate(u))return;}};
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
-            // Reject an all-black frame (not yet decoded): sample pixels.
             const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
-            if(sum>200){show(c.toDataURL('image/jpeg',.85));return true;}}}catch(e){}
+            if(sum>200)return show(c.toDataURL('image/jpeg',.85));}}catch(e){}
           return false;};
         if(grab())return;
-        const vv=videoEl()||v;
-        if(vv&&vv.poster){const pi=document.createElement('img');pi.src=vv.poster;pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(pi);}
-        if(!vv)return;
+        fallback(); // immediate, in parallel with frame capture below
+        const vv=videoEl()||v;if(!vv)return;
         const wasPaused=vv.paused,wasMuted=vv.muted;
         const restore=()=>{try{if(wasPaused&&!vv.paused)vv.pause();vv.muted=wasMuted;}catch(e){}};
         const attempt=()=>{if(done){restore();return;}if(grab()){restore();return;}
-          if(++tries>40||!document.body.contains(th)){restore();const og=document.querySelector('meta[property="og:image"]');if(og&&og.content&&!th.querySelector('img'))show(og.content);return;}setTimeout(attempt,300);};
+          if(++tries>40||!document.body.contains(th)){restore();fallback();return;}setTimeout(attempt,300);};
         ['loadeddata','canplay','seeked','playing','timeupdate'].forEach(ev=>vv.addEventListener(ev,()=>{if(grab())restore();}));
         try{vv.muted=true;const pr=vv.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
         setTimeout(attempt,300);
