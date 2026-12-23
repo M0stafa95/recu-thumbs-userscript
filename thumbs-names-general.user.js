@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.18
+// @version      4.9.19
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.18';
+  const RT_VERSION='4.9.19';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2565,7 +2565,7 @@
       // retrying on media events + polling, and nudge loading (muted,
       // restored afterwards) until a frame is captured.
       (function captureThumb(){
-        const th=card.querySelector('#rp-thumb');let done=false,tempShown=false,tries=0;
+        const th=card.querySelector('#rp-thumb');let done=false,tempShown=false,tries=0;window.__rpThumbUrl='';
         const show=(src,final)=>{if(done||!src||!document.body.contains(th))return false;if(final)done=true;else tempShown=true;const img=document.createElement('img');img.src=src;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);return true;};
         // Storyboard seam detection: a contact sheet's total ratio is a normal
         // 16:9, so ratio alone never crops it. Cell boundaries are sharp
@@ -2608,7 +2608,7 @@
                 const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{const g=detectGrid(im2);res(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>res(show(fr.result,false));im2.src=fr.result;};fr.onerror=()=>res(false);fr.readAsDataURL(b);},
                 onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};
           const img=new Image();
-          img.onload=()=>{if(done||tempShown||!img.naturalWidth)return res(false);
+          img.onload=()=>{if(done||tempShown||!img.naturalWidth)return res(false);window.__rpThumbUrl=abs;
             const g=detectGrid(img);
             if(g==='tainted')return viaBytes();
             try{return res(show(g?cropCentre(img,g):abs,false));}catch(e){return viaBytes();}};
@@ -2681,7 +2681,7 @@
           spec=mode+':'+parts.join(',');}
         const d=fmt(durSec);
         const a=document.createElement('a');
-        const thumbUrl=(()=>{const vv=videoEl();if(vv&&vv.poster)return vv.poster;const m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');return m?m.content:'';})();
+        const thumbUrl=(()=>{if(window.__rpThumbUrl)return window.__rpThumbUrl;const vv=videoEl();if(vv&&vv.poster)return vv.poster;const m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');if(m&&m.content)return m.content;const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];try{const r=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))&&!/logo/i.test(u));if(r.length)return r[r.length-1];}catch(e){}const im=[...document.querySelectorAll('img')].filter(i=>{const b=i.getBoundingClientRect();return b.width>200&&b.height>100;}).sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];return im?(im.currentSrc||im.src||''):'';})();
         a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
         close();toast('Sent to RecuDownloader!');
