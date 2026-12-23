@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.8
+// @version      4.9.9
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.8';
+  const RT_VERSION='4.9.9';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1359,7 +1359,7 @@
     document.addEventListener('click', onPick, true);
   })();
 
-  const CACHE_KEY = 'performer-info-cache-v9'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
+  const CACHE_KEY = 'performer-info-cache-v10'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
   const CONCURRENCY = 4; // merged: profile fetches are shared with the filter, no duplicate storm
 
@@ -1448,7 +1448,7 @@
     const u = String(url || '').toLowerCase();
     if (!u || u.startsWith('data:')) return -999;
     let s = bonus || 0;
-    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|rcoin|r_coins/.test(u)) return -999;
+    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|warning|warn|rcoin|r_coins/.test(u)) return -999;
     if (/avatar/.test(u)) s -= 35; // usable last-resort fallback
     if (/thumb|preview|poster|cover|snapshot|screen/.test(u)) s += 30;
     if (/\.(jpe?g|png|webp)(\?|$)/.test(u)) s += 10;
@@ -1765,7 +1765,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-498';
+    style.id = 'tn-style-499';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1776,7 +1776,7 @@
       .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
-      .rt-card img{position:absolute;left:-150%;top:-150%;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
+      .rt-card img{position:absolute;left:-100%;top:-100%;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1980,7 +1980,7 @@
                     let dark=0;for(let i=0;i<d.length;i+=16){if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++;}
                     if(dark/(d.length/16)>0.55) black=true; // site logo on black = placeholder, not a video thumb
                     let white=0,total=0; for(let i=0;i<d.length;i+=16){total++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
-                    if(total&&white/total>0.82) black=true; // Chaturbate logo on white = placeholder
+                    if(total&&white/total>0.82) black=true; let red=0;for(let i=0;i<d.length;i+=16){if(d[i]>90&&d[i+1]<70&&d[i+2]<70)red++;} if(total&&red/total>0.35&&white/total>0.15) black=true; // Chaturbate logo on white = placeholder
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
                     box.textContent = ''; box.appendChild(img); resolve(true);
