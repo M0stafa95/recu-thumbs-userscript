@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.8.0
+// @version      4.9.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.8.0';
+  const RT_VERSION='4.9.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2485,7 +2485,73 @@
     const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
     const duration=()=>{const v=document.querySelector('video,iframe')||document.querySelector('h1');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();const m=t.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);if(m){const n=String(m[1]||0).padStart(2,'0')+':'+m[2].padStart(2,'0')+':'+m[3];if(n!=='00:00:00')return n;}}return'';};
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
-    const send=()=>{const d=duration();const a=document.createElement('a');a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'');a.style.display='none';document.body.appendChild(a);a.click();a.remove();toast(d?'Sent ('+d+') to RecuDownloader!':'Sent to RecuDownloader!');};
+    const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
+    const parseTime=s=>{s=String(s||'').trim();if(!s)return null;if(/^\d+$/.test(s))return +s;const m=s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);if(!m)return null;const v=(+(m[1]||0))*3600+(+m[2])*60+(+m[3]);return v>0||s==='00:00:00'||s==='0:00'?v:null;};
+    const sizeText=async durSec=>{try{const urls=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8'));for(const u of urls.slice(-3)){const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;const txt=await r.text();const bws=[...txt.matchAll(/(?<![\w-])BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);if(bws.length&&durSec)return '≈ '+fmtSize(Math.max(...bws)*durSec/8);}}catch(e){}return durSec?'≈ '+fmtSize(durSec*2900000/8):'';};
+    const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
+    function openPanel(){
+      document.getElementById('recu-panel')?.remove();
+      const v=videoEl();const durSec=v&&Number.isFinite(v.duration)&&v.duration>0?v.duration:(parseTime(duration())||0);
+      const wrap=document.createElement('div');wrap.id='recu-panel';
+      wrap.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(4,6,10,.55);display:flex;justify-content:flex-end;font-family:"Segoe UI",system-ui,sans-serif';
+      const card=document.createElement('div');
+      card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
+      card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
+      +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected</div></div></div>'
+      +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
+      +'<div id="rp-body" style="margin-top:14px"></div>'
+      +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
+      +'<button id="rp-send" style="width:100%;background:#2563EB;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:15px;cursor:pointer;margin-top:6px">Add to Queue</button>';
+      wrap.appendChild(card);document.body.appendChild(wrap);
+      card.querySelector('#rp-title').textContent=exactTitle();
+      const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
+      sizeText(durSec).then(s=>{if(s)meta.textContent=fmt(durSec)+'  ·  '+s;});
+      // One real frame of this video (current player frame), never the storyboard grid.
+      try{if(v&&v.videoWidth&&v.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/v.videoWidth,180/v.videoHeight);x.drawImage(v,(320-v.videoWidth*sc)/2,(180-v.videoHeight*sc)/2,v.videoWidth*sc,v.videoHeight*sc);const img=document.createElement('img');img.src=c.toDataURL('image/jpeg',.85);img.style.cssText='width:100%;height:100%;object-fit:cover';const th=card.querySelector('#rp-thumb');th.textContent='';th.appendChild(img);}}catch(e){}
+      let mode='full';const rows=[{s:'',e:''}];
+      const modesEl=card.querySelector('#rp-modes'),body=card.querySelector('#rp-body'),err=card.querySelector('#rp-err'),sendBtn=card.querySelector('#rp-send');
+      const inputCss='background:#0B0E14;border:1px solid #2E3B55;border-radius:8px;padding:9px 12px;color:#E6EDF7;width:96px;font:14px "Segoe UI",system-ui;text-align:center;box-sizing:border-box';
+      function renderModes(){modesEl.innerHTML='';[['full','Full Video'],['clip','Clip'],['multi','Multi-Clip']].forEach(([m,label])=>{const b=document.createElement('button');b.textContent=label;b.style.cssText='flex:1;padding:9px;border:0;border-radius:8px;cursor:pointer;font:600 13px "Segoe UI",system-ui;'+(mode===m?'background:#2563EB;color:#fff':'background:none;color:#B8C4D8');b.onclick=()=>{mode=m;render();};modesEl.appendChild(b);});}
+      function clipRow(i){
+        const box=document.createElement('div');box.style.cssText='background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;margin-top:10px';
+        const len=()=>{const s=parseTime(rows[i].s),e=parseTime(rows[i].e);return s!=null&&e!=null&&e>s?'Length '+fmt(e-s):'';};
+        box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>Clip '+(i+1)+'</b><span class="rp-len" style="color:#8FA3BF;font-size:13px"></span></div>';
+        const line=document.createElement('div');line.style.cssText='display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap';
+        const mk=(label,key)=>{const lab=document.createElement('span');lab.textContent=label;lab.style.cssText='color:#8FA3BF;font-size:13px';const inp=document.createElement('input');inp.value=rows[i][key];inp.style.cssText=inputCss;inp.autocomplete='off';inp.addEventListener('input',()=>{rows[i][key]=inp.value;box.querySelector('.rp-len').textContent=len();totals();});inp.addEventListener('keydown',e=>e.stopPropagation());const now=document.createElement('button');now.textContent='Now';now.title='Use current player time';now.style.cssText='background:#1E2534;color:#B8C4D8;border:0;border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12px';now.onclick=()=>{const vv=videoEl();if(vv){rows[i][key]=fmt(vv.currentTime);inp.value=rows[i][key];box.querySelector('.rp-len').textContent=len();totals();}};line.append(lab,inp,now);};
+        mk('Start','s');mk('End','e');
+        if(mode==='multi'&&rows.length>1){const del=document.createElement('button');del.textContent='✕';del.style.cssText='background:none;border:0;color:#F87171;cursor:pointer;font-size:15px';del.onclick=()=>{rows.splice(i,1);render();};line.appendChild(del);}
+        box.appendChild(line);box.querySelector('.rp-len').textContent=len();return box;
+      }
+      const totalsEl=document.createElement('div');totalsEl.style.cssText='display:flex;justify-content:space-between;color:#B8C4D8;font-size:13px;margin-top:12px';
+      function totals(){if(mode!=='multi'){totalsEl.textContent='';return;}let n=0,sec=0;rows.forEach(r=>{const s=parseTime(r.s),e=parseTime(r.e);if(s!=null&&e!=null&&e>s){n++;sec+=e-s;}});totalsEl.innerHTML='<span>'+n+' clips</span><span>Total clips duration '+fmt(sec)+'</span>';}
+      function render(){renderModes();body.innerHTML='';err.textContent='';
+        if(mode!=='full'){const list=mode==='clip'?[0]:rows.map((_,i)=>i);list.forEach(i=>body.appendChild(clipRow(i)));
+          if(mode==='multi'){const add=document.createElement('button');add.textContent='+ Add clip';add.style.cssText='background:none;border:0;color:#60A5FA;font-size:14px;cursor:pointer;margin-top:14px;padding:0';add.onclick=()=>{rows.push({s:'',e:''});render();};body.appendChild(add);body.appendChild(totalsEl);totals();}}
+        sendBtn.textContent=mode==='multi'?'Add clips to Queue':'Add to Queue';}
+      const close=()=>{wrap.remove();document.removeEventListener('keydown',esc,true);};
+      const esc=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};
+      document.addEventListener('keydown',esc,true);
+      card.querySelector('#rp-x').onclick=close;
+      wrap.addEventListener('pointerdown',e=>{if(e.target===wrap)close();});
+      sendBtn.onclick=()=>{
+        let spec='full';
+        if(mode!=='full'){const list=mode==='clip'?[rows[0]]:rows.filter(r=>r.s.trim()||r.e.trim());
+          if(!list.length){err.textContent='Fill at least one clip.';return;}
+          const parts=[];
+          for(let i=0;i<list.length;i++){const s=parseTime(list[i].s),e=parseTime(list[i].e);
+            if(s==null||e==null||e<=s){err.textContent='Clip '+(i+1)+': enter a valid Start and End.';return;}
+            if(durSec&&e>durSec+1){err.textContent='Clip '+(i+1)+' ends after the video.';return;}
+            parts.push(fmt(s)+'-'+fmt(e));}
+          spec=mode+':'+parts.join(',');}
+        const d=fmt(durSec);
+        const a=document.createElement('a');
+        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+'&spec='+encodeURIComponent(spec);
+        a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+        close();toast('Sent to RecuDownloader!');
+      };
+      render();
+    }
     const pageUrl=(name,n)=>location.origin+'/performer/'+encodeURIComponent(name)+'/latest'+(n>1?'/page/'+n:'');
     const pageOf=u=>{const m=String(u).match(/\/latest\/page\/(\d+)/i);return m?+m[1]:1;};
     const highest=(doc,name)=>{let best=1;const pre='/performer/'+name.toLowerCase()+'/latest/page/';doc.querySelectorAll('a[href]').forEach(a=>{try{const u=new URL(a.getAttribute('href'),location.href);if(u.pathname.toLowerCase().startsWith(pre))best=Math.max(best,pageOf(u.href));}catch(e){}});return best;};
@@ -2660,7 +2726,7 @@
       box=document.createElement('div');box.id=id;
       box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
       box.append(
-        makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Send this video to RecuDownloader',()=>send()),
+        makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Add this video to RecuDownloader',()=>openPanel()),
         makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',()=>window.__rtSimilar&&window.__rtSimilar.toggle()),
         makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
         makeBtn('recu-cam-btn','📷','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
