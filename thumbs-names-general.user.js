@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.2.4
+// @version      4.2.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.2.4';
+  const RT_VERSION='4.2.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2662,7 +2662,7 @@
       box.append(
         makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Send this video to RecuDownloader',()=>send()),
         makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
-        makeBtn('recu-cam-btn','📷 Camera','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
+        makeBtn('recu-cam-btn','📷','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
       );
       document.body.appendChild(box);return box;
     }
@@ -2674,10 +2674,10 @@
       bottom=makeStack('recu-actions-bottom');
       bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
       bottom.querySelector('.recu-down-btn').style.display='none'; // bottom RecuDown removed
-      bottom.querySelector('.recu-cam-btn').style.display=''; // Camera on performer pages too
+      bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'none':'';
       const a=anchorEl();
       if(isVideo()&&a){const r=a.getBoundingClientRect();
-        if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';top.style.bottom='auto';top.style.display='flex';}
+        if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.left=Math.max(8,r.left+12)+'px';cam.style.top=Math.max(8,r.top+12)+'px';cam.style.fontSize='22px';cam.style.padding='6px 10px';top.style.bottom='auto';top.style.display='flex';}
         else if(top)top.style.display='none';
       }else if(top)top.remove();
     }
@@ -2809,7 +2809,7 @@
     const move=()=>{const h=[...document.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));if(!h||h.dataset.rtMoved)return;
       let sec=h;for(let i=0;i<5&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelectorAll('a[href*="/video/"]').length>=2)break;}
       h.dataset.rtMoved='1';sec.style.cssText='position:fixed;top:70px;right:10px;width:330px;max-height:calc(100vh - 80px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';
-      document.body.appendChild(sec);sec.querySelectorAll('*').forEach(e=>{e.style.maxWidth='100%';});};
+      document.body.appendChild(sec);sec.id='rt-similar';let tb=document.getElementById('rt-similar-toggle');if(!tb){tb=document.createElement('button');tb.id='rt-similar-toggle';tb.textContent='Similar 👁';tb.style.cssText='position:fixed;top:70px;right:350px;z-index:10000;background:#f60;color:#fff;border:0;border-radius:999px;padding:8px 14px;cursor:pointer';tb.onclick=()=>{sec.style.display=sec.style.display==='none'?'':'none';};document.body.appendChild(tb);}sec.querySelectorAll('*').forEach(e=>{e.style.maxWidth='100%';});};
     setInterval(move,1000);move();})();
 
   run();
