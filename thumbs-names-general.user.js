@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.7.5
+// @version      4.7.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.7.5';
+  const RT_VERSION='4.7.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2802,7 +2802,7 @@
     setInterval(mount,3000);
   })();
 
-  // Similar accounts panel + video-page cleanup (4.7.5).
+  // Similar accounts panel + video-page cleanup (4.7.6).
   // Builds its own panel; never moves the site's DOM.
   (()=>{
     if(!IS_RECU||window.top!==window.self)return;
@@ -2943,7 +2943,7 @@
       if(el.matches('main,header,nav')||el.querySelector('video,iframe'))return;
       el.style.setProperty('display','none','important');
     };
-    const clean=()=>{
+    const clean=()=>{['performerListAfterVideo','recommendListAfterVideo','similarListAfterVideo','similarAfterVideo'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.setProperty('display','none','important');});
       document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p,a,button,li,textarea').forEach(e=>{
         const t=(e.textContent||e.placeholder||'').replace(/\s+/g,' ').trim();
         if(e.tagName==='TEXTAREA')return hideBlock(e,'');
