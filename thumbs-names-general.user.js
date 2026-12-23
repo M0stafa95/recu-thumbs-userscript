@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.3';
+  const RT_VERSION='4.9.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1776,7 +1776,8 @@
       .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
-      .rt-card img{position:absolute;left:0;top:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
+      .rt-card img{position:absolute;inset:0;width:100%;height:100%;max-width:none;
+        object-fit:cover;object-position:center;display:block}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2493,7 +2494,7 @@
       card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
-      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected</div></div></div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v'+RT_VERSION+'</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
@@ -2509,16 +2510,21 @@
       (function captureThumb(){
         const th=card.querySelector('#rp-thumb');let done=false,tries=0;
         const show=src=>{if(done||!document.body.contains(th))return;done=true;const img=document.createElement('img');img.src=src;img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);};
-        const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
+        const allVideos=()=>{const out=[...document.querySelectorAll('video')];document.querySelectorAll('iframe').forEach(f=>{try{if(f.contentDocument)out.push(...f.contentDocument.querySelectorAll('video'));}catch(e){}});return out;};
+        const grab=()=>{if(done)return false;
+          for(const vv of allVideos()){
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
-            // Reject an all-black frame (not yet decoded): sample pixels.
             const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
-            if(sum>200){show(c.toDataURL('image/jpeg',.85));return true;}}}catch(e){}
+            if(sum>200){show(c.toDataURL('image/jpeg',.85));return true;}}}catch(e){}}
           return false;};
         if(grab())return;
         const vv=videoEl()||v;
-        if(vv&&vv.poster){const pi=document.createElement('img');pi.src=vv.poster;pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(pi);}
-        if(!vv)return;
+        // Fallbacks in order: player poster, then page meta image.
+        const poster=(allVideos().find(x=>x.poster)||{}).poster||'';
+        const metaImg=(document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')||{}).content||(document.querySelector('link[rel="image_src"]')||{}).href||'';
+        const fb=poster||metaImg;
+        if(fb){const pi=document.createElement('img');pi.src=fb;pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';pi.onerror=()=>{if(metaImg&&pi.src!==metaImg)pi.src=metaImg;};th.textContent='';th.appendChild(pi);}
+        if(!vv){let n=0;const iv=setInterval(()=>{if(grab()||++n>40||!document.body.contains(th))clearInterval(iv);},300);return;}
         const wasPaused=vv.paused,wasMuted=vv.muted;
         const restore=()=>{try{if(wasPaused&&!vv.paused)vv.pause();vv.muted=wasMuted;}catch(e){}};
         const attempt=()=>{if(done){restore();return;}if(grab()){restore();return;}
@@ -2535,11 +2541,9 @@
         const box=document.createElement('div');box.style.cssText='background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;margin-top:10px';
         const len=()=>{const s=parseTime(rows[i].s),e=parseTime(rows[i].e);return s!=null&&e!=null&&e>s?'Length '+fmt(e-s):'';};
         box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>Clip '+(i+1)+'</b><span class="rp-len" style="color:#8FA3BF;font-size:13px"></span></div>';
-        const line=document.createElement('div');line.style.cssText='display:grid;grid-template-columns:44px 1fr auto;gap:8px;margin-top:10px;align-items:center';
-        const mk=(label,key)=>{const lab=document.createElement('span');lab.textContent=label;lab.style.cssText='color:#8FA3BF;font-size:13px';const inp=document.createElement('input');inp.value=rows[i][key];inp.style.cssText=inputCss;inp.autocomplete='off';inp.addEventListener('input',()=>{rows[i][key]=inp.value;box.querySelector('.rp-len').textContent=len();totals();});inp.addEventListener('keydown',e=>e.stopPropagation());const now=document.createElement('button');now.textContent='Now';now.title='Use current player time';now.style.cssText='background:#1E2534;color:#B8C4D8;border:0;border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12px';now.onclick=()=>{const vv=videoEl();if(vv){rows[i][key]=fmt(vv.currentTime);inp.value=rows[i][key];box.querySelector('.rp-len').textContent=len();totals();}};line.append(lab,inp,now);};
+        const mk=(label,key)=>{const line=document.createElement('div');line.style.cssText='display:flex!important;flex-wrap:nowrap!important;gap:8px;margin-top:10px;align-items:center;width:100%;box-sizing:border-box';const lab=document.createElement('span');lab.textContent=label;lab.style.cssText='color:#8FA3BF;font-size:13px;flex:0 0 44px';const inp=document.createElement('input');inp.value=rows[i][key];inp.style.cssText=inputCss+';flex:1 1 auto';inp.autocomplete='off';inp.addEventListener('input',()=>{rows[i][key]=inp.value;box.querySelector('.rp-len').textContent=len();totals();});inp.addEventListener('keydown',e=>e.stopPropagation());const now=document.createElement('button');now.textContent='Now';now.title='Use current player time';now.style.cssText='background:#1E2534;color:#B8C4D8;border:0;border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12px;flex:0 0 auto;white-space:nowrap';now.onclick=()=>{const vv=videoEl();if(vv){rows[i][key]=fmt(vv.currentTime);inp.value=rows[i][key];box.querySelector('.rp-len').textContent=len();totals();}};line.append(lab,inp,now);box.appendChild(line);};
         mk('Start','s');mk('End','e');
-        if(mode==='multi'&&rows.length>1){const del=document.createElement('button');del.textContent='✕';del.style.cssText='background:none;border:0;color:#F87171;cursor:pointer;font-size:15px';del.onclick=()=>{rows.splice(i,1);render();};line.appendChild(del);}
-        box.appendChild(line);box.querySelector('.rp-len').textContent=len();return box;
+        if(mode==='multi'&&rows.length>1){const del=document.createElement('button');del.textContent='✕';del.style.cssText='background:none;border:0;color:#F87171;cursor:pointer;font-size:15px';del.onclick=()=>{rows.splice(i,1);render();};box.querySelector('.rp-len').after(del);}box.querySelector('.rp-len').textContent=len();return box;
       }
       const totalsEl=document.createElement('div');totalsEl.style.cssText='display:flex;justify-content:space-between;color:#B8C4D8;font-size:13px;margin-top:12px';
       function totals(){if(mode!=='multi'){totalsEl.textContent='';return;}let n=0,sec=0;rows.forEach(r=>{const s=parseTime(r.s),e=parseTime(r.e);if(s!=null&&e!=null&&e>s){n++;sec+=e-s;}});totalsEl.innerHTML='<span>'+n+' clips</span><span>Total clips duration '+fmt(sec)+'</span>';}
@@ -2770,6 +2774,31 @@
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
   })();
 
+  // Hide "<name>'s Clips" section on every page (performer, video, any).
+  (()=>{if(!IS_RECU||window.top!==window.self)return;
+    const hide=()=>{document.querySelectorAll('h1,h2,h3,h4,h5').forEach(h=>{
+      const t=(h.textContent||'').replace(/\s+/g,' ').trim();
+      if(!/['’]s Clips$/i.test(t))return;
+      let el=h;
+      while(el.parentElement&&el.parentElement!==document.body){
+        const par=el.parentElement;
+        if(par.matches('main,header,nav,footer'))break;
+        if(par.querySelectorAll('h1,h2,h3,h4,h5').length>1)break;
+        if(par.querySelector('video'))break;
+        if(par.querySelectorAll('a[href*="/video/"]').length>6)break;
+        el=par;
+      }
+      if(el!==h){el.style.setProperty('display','none','important');return;}
+      h.style.setProperty('display','none','important');
+      let n=h.nextElementSibling;
+      while(n&&!/^H[1-5]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
+        if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>6)break;
+        const nx=n.nextElementSibling;n.style.setProperty('display','none','important');n=nx;
+      }
+    });};
+    setInterval(hide,700);
+  })();
+
   // Similar accounts panel + video-page cleanup (4.8.0).
   // Builds its own panel; never moves the site's DOM.
   (()=>{
@@ -2853,14 +2882,14 @@
         panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
       }
       if(!panel.isConnected)document.body.appendChild(panel);
-      const show=open&&(!isVideo||accounts.size>0);
+      const show=open&&accounts.size>0;
       panel.style.display=show?'block':'none';
       if(!show)return;
       place();
       const sig=state+'|'+[...accounts.values()].map(x=>x.name+x.thumb).join();
       if(sig===drawn)return;drawn=sig;
       panel.textContent='';
-      if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
+      if(!accounts.size){panel.textContent='';return;}
       for(const {name,thumb} of accounts.values()){
         const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';
         a.style.cssText='display:block;color:#ff8c00;text-align:center;text-decoration:none;margin-bottom:8px';
@@ -2923,7 +2952,6 @@
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
     const hideClips=()=>{
-      if(parts[0]!=='performer')return;
       document.querySelectorAll('h1,h2,h3,h4,h5').forEach(h=>{
         const t=(h.textContent||'').replace(/\s+/g,' ').trim();
         if(!/['’]s Clips$/i.test(t))return;
