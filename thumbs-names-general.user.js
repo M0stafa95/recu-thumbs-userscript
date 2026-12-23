@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.2
+// @version      4.9.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -1777,7 +1777,7 @@
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
       .rt-card img{position:absolute;inset:0;width:100%;height:100%;max-width:none;
-        object-fit:cover;object-position:center;display:block}
+        object-fit:contain;object-position:center;display:block;background:#000}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
