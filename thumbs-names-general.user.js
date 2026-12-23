@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.5
+// @version      4.9.6
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.5';
+  const RT_VERSION='4.9.6';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2492,7 +2492,7 @@
       wrap.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(4,6,10,.55);display:flex;justify-content:flex-end;font-family:"Segoe UI",system-ui,sans-serif';
       const card=document.createElement('div');
       card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
-      card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
+      card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download <span style="background:#2563EB;color:#fff;border-radius:6px;padding:2px 8px;font-size:12px;vertical-align:middle">v'+RT_VERSION+'</span></div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
       +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v'+RT_VERSION+'</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
@@ -2519,11 +2519,28 @@
           return false;};
         if(grab())return;
         const vv=videoEl()||v;
-        // Fallbacks in order: player poster, then page meta image.
+        // Fallbacks in order: player poster, JSON-LD thumbnail, page meta
+        // image, any page image for this video id. Display via blob fetch
+        // (GM xhr) when direct <img> is hotlink/referrer blocked.
         const poster=(allVideos().find(x=>x.poster)||{}).poster||'';
+        let ldImg='';try{document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{const m=(sc.textContent||'').match(/"thumbnailUrl"\s*:\s*\[?\s*"([^"]+)"/);if(m&&!ldImg)ldImg=m[1];});}catch(e){}
         const metaImg=(document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')||{}).content||(document.querySelector('link[rel="image_src"]')||{}).href||'';
-        const fb=poster||metaImg;
-        if(fb){const pi=document.createElement('img');pi.src=fb;pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';pi.onerror=()=>{if(metaImg&&pi.src!==metaImg)pi.src=metaImg;};th.textContent='';th.appendChild(pi);}
+        const vidId=(location.pathname.match(/\/video\/([^/]+)/)||[])[1]||'';
+        const pageImg=vidId?([...document.querySelectorAll('img')].find(im=>(im.src||'').includes(vidId))||{}).src||'':'';
+        const cands=[poster,ldImg,metaImg,pageImg].filter((u,i,a)=>u&&a.indexOf(u)===i&&!/recu-og|logo/i.test(u));
+        const showFb=(src)=>{if(done||!document.body.contains(th))return;const pi=document.createElement('img');pi.referrerPolicy='no-referrer';pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';pi.src=src;th.textContent='';th.appendChild(pi);};
+        const tryCands=(i)=>{if(done||i>=cands.length)return;const u=cands[i];
+          const pi=new Image();pi.referrerPolicy='no-referrer';
+          pi.onload=()=>{if(pi.naturalWidth>40)showFb(u);else tryCands(i+1);};
+          pi.onerror=()=>{ // direct load blocked: fetch bytes via GM xhr
+            const xhr=(window.__rtGM&&window.__rtGM.xhr)||(typeof GM_xmlhttpRequest==='function'?GM_xmlhttpRequest:null);
+            if(!xhr){tryCands(i+1);return;}
+            try{xhr({method:'GET',url:u,responseType:'blob',timeout:12000,
+              onload:r=>{try{if(r.response&&r.response.size>2000)showFb(URL.createObjectURL(r.response));else tryCands(i+1);}catch(e){tryCands(i+1);}},
+              onerror:()=>tryCands(i+1),ontimeout:()=>tryCands(i+1)});}catch(e){tryCands(i+1);}
+          };
+          pi.src=u;};
+        tryCands(0);
         if(!vv){let n=0;const iv=setInterval(()=>{if(grab()||++n>40||!document.body.contains(th))clearInterval(iv);},300);return;}
         const wasPaused=vv.paused,wasMuted=vv.muted;
         const restore=()=>{try{if(wasPaused&&!vv.paused)vv.pause();vv.muted=wasMuted;}catch(e){}};
@@ -2775,28 +2792,44 @@
   })();
 
   // Hide "<name>'s Clips" section on every page (performer, video, any).
+  // 4.9.6: heading is not always an h1-h5 (live video page proved the
+  // heading-only match missed it), so match any small element whose exact
+  // text is "<name>'s Clips", then hide the widest ancestor that holds the
+  // clip cards / See-all but never the player or the recordings grid.
   (()=>{if(!IS_RECU||window.top!==window.self)return;
-    const hide=()=>{document.querySelectorAll('h1,h2,h3,h4,h5').forEach(h=>{
-      const t=(h.textContent||'').replace(/\s+/g,' ').trim();
-      if(!/['’]s Clips$/i.test(t))return;
-      let el=h;
-      while(el.parentElement&&el.parentElement!==document.body){
-        const par=el.parentElement;
-        if(par.matches('main,header,nav,footer'))break;
-        if(par.querySelectorAll('h1,h2,h3,h4,h5').length>1)break;
-        if(par.querySelector('video'))break;
-        if(par.querySelectorAll('a[href*="/video/"]').length>6)break;
-        el=par;
-      }
-      if(el!==h){el.style.setProperty('display','none','important');return;}
-      h.style.setProperty('display','none','important');
-      let n=h.nextElementSibling;
-      while(n&&!/^H[1-5]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
-        if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>6)break;
-        const nx=n.nextElementSibling;n.style.setProperty('display','none','important');n=nx;
-      }
-    });};
-    setInterval(hide,700);
+    const isClipsHead=el=>{
+      if(!el||el.children.length>2)return false;
+      const t=(el.textContent||'').replace(/\s+/g,' ').trim();
+      return t.length<80&&/['\u2019]s Clips$/i.test(t);
+    };
+    const hide=()=>{
+      document.querySelectorAll('h1,h2,h3,h4,h5,h6,div,span,p,a,section,header').forEach(h=>{
+        if(!isClipsHead(h))return;
+        let el=h,best=null;
+        for(let i=0;i<8&&el.parentElement&&el.parentElement!==document.body;i++){
+          const par=el.parentElement;
+          if(par.matches('main,header,nav,footer'))break;
+          if(par.querySelector('video,iframe'))break;
+          const vidLinks=par.querySelectorAll('a[href*="/video/"]').length;
+          const clipLinks=par.querySelectorAll('a[href*="/clip"]').length;
+          if(vidLinks>6)break;
+          el=par;
+          if(clipLinks||/See all/i.test(par.textContent||''))best=par;
+        }
+        const target=best||el;
+        if(target&&target!==document.body)target.style.setProperty('display','none','important');
+        h.style.setProperty('display','none','important');
+        // siblings after the heading inside its parent (cards + See all)
+        let n=h.nextElementSibling;
+        while(n&&!/^H[1-6]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
+          if(n.querySelector&&n.querySelector('video,iframe'))break;
+          if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>6)break;
+          const nx=n.nextElementSibling;n.style.setProperty('display','none','important');n=nx;
+        }
+      });
+    };
+    hide();setInterval(hide,500);
+    try{new MutationObserver(()=>hide()).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
   })();
 
   // Similar accounts panel + video-page cleanup (4.8.0).
