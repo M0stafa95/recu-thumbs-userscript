@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.23
+// @version      4.9.24
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.23';
+  const RT_VERSION='4.9.24';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1772,7 +1772,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-4923';
+    style.id = 'tn-style-4924';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1807,20 +1807,45 @@
       const avg=sum/Math.max(1,n);return {avg,darkFrac:dark/Math.max(1,n)};
     }catch(e){return {avg:0,darkFrac:1};}
   }
+  // Storyboard seam detection (same as the download panel): a contact
+  // sheet's total ratio is a normal 16:9, so ratio alone never crops it --
+  // that was the grid-cards bug. Cell boundaries are sharp discontinuities;
+  // score candidate column/row counts by seam strength vs the baseline.
+  function detectSheetGrid(img){try{
+    const W=Math.min(img.naturalWidth,640),H=Math.max(1,Math.round(img.naturalHeight*W/img.naturalWidth));
+    if(W<160||H<90)return null;
+    const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(img,0,0,W,H);
+    const d=x.getImageData(0,0,W,H).data;
+    const col=new Float64Array(W),row=new Float64Array(H);
+    for(let j=0;j<H;j++)for(let i=1;i<W;i++){const o=(j*W+i)*4,q=o-4;col[i]+=Math.abs(d[o]-d[q])+Math.abs(d[o+1]-d[q+1])+Math.abs(d[o+2]-d[q+2]);}
+    for(let j=1;j<H;j++)for(let i=0;i<W;i++){const o=(j*W+i)*4,q=o-W*4;row[j]+=Math.abs(d[o]-d[q])+Math.abs(d[o+1]-d[q+1])+Math.abs(d[o+2]-d[q+2]);}
+    const base=a=>{let t=0;for(let i=2;i<a.length-2;i++)t+=a[i];return t/Math.max(1,a.length-4)||1;};
+    const cb=base(col),rb=base(row);
+    const score=(a,n,len,b)=>{let t=0;for(let k=1;k<n;k++){const p=Math.round(k*len/n);t+=Math.max(a[p-1]||0,a[p]||0,a[p+1]||0);}return t/(n-1)/b;};
+    const pick=(a,len,b)=>{const sc=[];let best=0;for(let n=2;n<=6;n++){sc[n]=score(a,n,len,b);if(sc[n]>best)best=sc[n];}
+      if(best<2.6)return 1;let n=1;for(let k=2;k<=6;k++)if(sc[k]>=best*0.72)n=k;return n;};
+    const cols=pick(col,W,cb),rows=pick(row,H,rb);
+    if(cols===1&&rows===1)return null;
+    return{cols,rows};
+  }catch(e){return 'tainted';}}
   function bestTileDataUrl(img){
     const W=img.naturalWidth,H=img.naturalHeight;if(!W||!H)return null;
     const sheet=document.createElement('canvas');sheet.width=W;sheet.height=H;
     const sctx=sheet.getContext('2d',{willReadFrequently:true});
     try{sctx.drawImage(img,0,0);}catch(e){return null;}
-    const aspect=W/H;
-    // Contact sheets are near-square grids; single frames are 16:9-ish.
-    const cols=aspect>0.75&&aspect<1.4?4:1, rows=cols===4?4:1;
+    // One picture per card, never the assembled sheet: crop the clearest
+    // single tile of the most-viewed recording's sheet (or the profile
+    // image when that is the candidate). Seam detection decides the grid;
+    // a genuinely single frame stays whole.
+    const g=detectSheetGrid(img);
+    if(g==='tainted')return null;
+    const cols=g?g.cols:1, rows=g?g.rows:1;
     const tw=Math.floor(W/cols),th=Math.floor(H/rows);
     let best=null;
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
       const sc=tileScore(sctx,c*tw,r*th,tw,th); // score the whole tile, not just its corner
       if(sc.avg<30||sc.darkFrac>0.6)continue; // black tile
-      const centerBonus=(r===1||r===2)&&(c===1||c===2)?15:0;
+      const centerBonus=(r>0&&r<rows-1)&&(c>0&&c<cols-1)?15:0;
       const score=sc.avg+centerBonus;
       if(!best||score>best.score)best={c,r,score};
     }
@@ -2033,18 +2058,32 @@
                     if(total&&white/total>0.82) black=true; let red=0;for(let i=0;i<d.length;i+=16){if(d[i]>90&&d[i+1]<70&&d[i+2]<70)red++;} if(total&&red/total>0.35&&white/total>0.15) black=true; // Chaturbate logo on white = placeholder
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
+                    const showSingle = (dataUrl) => { img.removeAttribute('style'); img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); };
                     const dataUrl = bestTileDataUrl(img);
-                    if (dataUrl) { img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); }
+                    if (dataUrl) { showSingle(dataUrl); }
                     else {
-                      // Canvas tile extraction fails on cross-origin sheets
+                      // Canvas extraction fails on cross-origin sheets
                       // (tainted canvas) even though the image itself loads
-                      // fine. Never leave the card black for that: fall back
-                      // to the morning-working CSS crop of one centre tile.
-                      const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-                      if (aspect > 0.75 && aspect < 1.4) {
+                      // fine. Fetch the bytes via GM (untainted), then crop
+                      // one tile; only if that also fails, fall back to the
+                      // morning-working CSS crop of one centre tile. The
+                      // assembled sheet itself is never shown.
+                      const cssCrop = () => {
                         img.style.cssText = 'position:absolute;left:-100%;top:-100%;width:400%;height:400%;max-width:none;object-fit:cover;display:block';
-                      }
-                      box.textContent=''; box.appendChild(img); resolve(true);
+                        box.textContent=''; box.appendChild(img); resolve(true);
+                      };
+                      try {
+                        const req = (typeof GM_xmlhttpRequest === 'function') ? GM_xmlhttpRequest : (window.__rtGM && window.__rtGM.xhr);
+                        if (!req || !/^https?:/i.test(src)) { cssCrop(); }
+                        else req({ method:'GET', url:src, responseType:'blob', timeout:8000,
+                          onload:(r)=>{ const b=r&&r.response; if(!b||b.size<500){cssCrop();return;}
+                            const fr=new FileReader();
+                            fr.onload=()=>{ const im2=new Image();
+                              im2.onload=()=>{ const du=bestTileDataUrl(im2); if(du)showSingle(du); else cssCrop(); };
+                              im2.onerror=cssCrop; im2.src=fr.result; };
+                            fr.onerror=cssCrop; fr.readAsDataURL(b); },
+                          onerror:cssCrop, ontimeout:cssCrop });
+                      } catch (e) { cssCrop(); }
                     }
                   } else resolve(false);
                 };
