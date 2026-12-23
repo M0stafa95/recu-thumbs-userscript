@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.26
+// @version      4.9.27
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.26';
+  const RT_VERSION='4.9.27';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1772,7 +1772,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-4926';
+    style.id = 'tn-style-4927';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1849,7 +1849,11 @@
     const g=detectSheetGrid(img);
     if(g==='tainted')return null;
     const singleSrc=/avatar|mmcdn\.com\/riw?\//i.test(String(src||''));
-    let cols=g?g.cols:(singleSrc?1:4), rows=g?g.rows:(singleSrc?1:4);
+    // Recording sheets are 4x4 (the morning-working crop). Seam detection
+    // sometimes invents 5x5/6x6 grids on weak seams; tiles then straddle
+    // seams and white gaps and score as content while looking empty.
+    // Trust the known sheet geometry instead of the detector here.
+    let cols=singleSrc?1:4, rows=singleSrc?1:4;
     // A sheet's total ratio equals a tile's (16:9), so cols==rows; if
     // detection found only one direction, infer the other instead of
     // cropping a full-width strip across a seam.
@@ -1860,14 +1864,14 @@
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
       const sc=tileScore(sctx,c*tw,r*th,tw,th); // score the whole tile, not just its corner
       if(sc.avg<30||sc.darkFrac>0.6)continue; // black tile
-      if(sc.whiteFrac>0.45||sc.avg>640)continue; // white/empty placeholder tile -- brightest-wins picked these, leaving light empty cards
-      if(sc.detail<18)continue; // flat tile, no picture content
+      if(sc.whiteFrac>0.28||sc.avg>560)continue; // white/empty placeholder tile
+      if(sc.detail<25)continue; // flat tile, no picture content
       const centerBonus=(r>0&&r<rows-1)&&(c>0&&c<cols-1)?40:0;
       const brightPenalty=Math.abs(sc.avg-320)/8;
-      const score=sc.detail*2+centerBonus-brightPenalty;
+      const score=sc.detail*2+centerBonus-brightPenalty-sc.whiteFrac*300;
       if(!best||score>best.score)best={c,r,score};
     }
-    if(!best)return null;
+    if(!best)return 'empty'; // canvas readable but every tile rejected: caller must try the next candidate, not blind-crop the centre
     const out=document.createElement('canvas');
     // Upscale at most 2x with smoothing: soft, never blocky-pixelated.
     const scale=Math.min(2,Math.max(1,640/tw));
@@ -2077,8 +2081,10 @@
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
                     const showSingle = (dataUrl) => { img.removeAttribute('style'); img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); };
+                    const isLast = src === candidates[candidates.length-1];
                     const dataUrl = bestTileDataUrl(img,src);
-                    if (dataUrl) { showSingle(dataUrl); }
+                    if (dataUrl && dataUrl !== 'empty') { showSingle(dataUrl); }
+                    else if (dataUrl === 'empty' && !isLast) { resolve(false); } // every tile empty/flat: try profile/next candidate instead of showing the empty centre tile
                     else {
                       // Canvas extraction fails on cross-origin sheets
                       // (tainted canvas) even though the image itself loads
@@ -2090,18 +2096,41 @@
                         img.style.cssText = 'position:absolute;left:-100%;top:-100%;width:400%;height:400%;max-width:none;object-fit:cover;display:block';
                         box.textContent=''; box.appendChild(img); resolve(true);
                       };
+                      // Blind centre crop is the LAST resort only: it cannot
+                      // score tiles (tainted canvas), so an empty centre
+                      // tile used to be accepted as success and the profile
+                      // candidate was never tried -- empty cards.
+                      const giveUp = () => { if (isLast) cssCrop(); else resolve(false); };
+                      const fromBlob = (b) => {
+                        if (!b || b.size < 500) { giveUp(); return; }
+                        const fr = new FileReader();
+                        fr.onload = () => { const im2 = new Image();
+                          im2.onload = () => { const du = bestTileDataUrl(im2, src); if (du && du !== 'empty') showSingle(du); else giveUp(); };
+                          im2.onerror = giveUp; im2.src = fr.result; };
+                        fr.onerror = giveUp; fr.readAsDataURL(b);
+                      };
+                      // 1) CORS fetch: untainted bytes when the image CDN
+                      // allows it, so tiles can actually be scored.
+                      // 2) GM fetch via the loader bridge.
+                      // 3) Next candidate, blind crop only when none left.
+                      const gmFetch = () => {
+                        try {
+                          const req = (typeof GM_xmlhttpRequest === 'function') ? GM_xmlhttpRequest : (window.__rtGM && window.__rtGM.xhr);
+                          if (!req || !/^https?:/i.test(src)) { giveUp(); return; }
+                          let settled = false;
+                          const guard = setTimeout(() => { if (!settled) { settled = true; giveUp(); } }, 9000);
+                          req({ method:'GET', url:src, responseType:'blob', timeout:8000,
+                            onload:(r)=>{ if (settled) return; settled = true; clearTimeout(guard); fromBlob(r && r.response); },
+                            onerror:()=>{ if (settled) return; settled = true; clearTimeout(guard); giveUp(); },
+                            ontimeout:()=>{ if (settled) return; settled = true; clearTimeout(guard); giveUp(); } });
+                        } catch (e) { giveUp(); }
+                      };
                       try {
-                        const req = (typeof GM_xmlhttpRequest === 'function') ? GM_xmlhttpRequest : (window.__rtGM && window.__rtGM.xhr);
-                        if (!req || !/^https?:/i.test(src)) { cssCrop(); }
-                        else req({ method:'GET', url:src, responseType:'blob', timeout:8000,
-                          onload:(r)=>{ const b=r&&r.response; if(!b||b.size<500){cssCrop();return;}
-                            const fr=new FileReader();
-                            fr.onload=()=>{ const im2=new Image();
-                              im2.onload=()=>{ const du=bestTileDataUrl(im2,src); if(du)showSingle(du); else cssCrop(); };
-                              im2.onerror=cssCrop; im2.src=fr.result; };
-                            fr.onerror=cssCrop; fr.readAsDataURL(b); },
-                          onerror:cssCrop, ontimeout:cssCrop });
-                      } catch (e) { cssCrop(); }
+                        fetch(src, { mode:'cors', credentials:'omit' })
+                          .then(r => r.ok ? r.blob() : Promise.reject(new Error('http')))
+                          .then(b => { if (b && b.size >= 500) fromBlob(b); else gmFetch(); })
+                          .catch(gmFetch);
+                      } catch (e) { gmFetch(); }
                     }
                   } else resolve(false);
                 };
