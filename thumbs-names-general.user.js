@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.22
+// @version      4.9.23
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.22';
+  const RT_VERSION='4.9.23';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1772,7 +1772,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-499';
+    style.id = 'tn-style-4923';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1818,7 +1818,7 @@
     const tw=Math.floor(W/cols),th=Math.floor(H/rows);
     let best=null;
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
-      const sc=tileScore(sctx,c*tw,r*th,Math.min(tw,64),Math.min(th,64));
+      const sc=tileScore(sctx,c*tw,r*th,tw,th); // score the whole tile, not just its corner
       if(sc.avg<30||sc.darkFrac>0.6)continue; // black tile
       const centerBonus=(r===1||r===2)&&(c===1||c===2)?15:0;
       const score=sc.avg+centerBonus;
@@ -2009,7 +2009,7 @@
             card.dataset.sex = info.sex || 'unknown';
             if (info.noRecordings) { box.textContent = 'no recordings'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
             const rawCandidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
-            const candidates = [...new Set(rawCandidates.flatMap(u=>[...largerVariants(u),u]))];
+            const candidates = [...new Set([...rawCandidates,...rawCandidates.flatMap(u=>largerVariants(u))])]; // originals first, as when cards worked; larger variants are only a fallback
             let loaded = false;
             for (const src of candidates) {
               loaded = await new Promise((resolve) => {
@@ -2035,7 +2035,17 @@
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
                     const dataUrl = bestTileDataUrl(img);
                     if (dataUrl) { img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); }
-                    else resolve(false);
+                    else {
+                      // Canvas tile extraction fails on cross-origin sheets
+                      // (tainted canvas) even though the image itself loads
+                      // fine. Never leave the card black for that: fall back
+                      // to the morning-working CSS crop of one centre tile.
+                      const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+                      if (aspect > 0.75 && aspect < 1.4) {
+                        img.style.cssText = 'position:absolute;left:-100%;top:-100%;width:400%;height:400%;max-width:none;object-fit:cover;display:block';
+                      }
+                      box.textContent=''; box.appendChild(img); resolve(true);
+                    }
                   } else resolve(false);
                 };
                 img.onerror = () => { clearTimeout(to); resolve(false); };
