@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.7
+// @version      4.9.8
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.7';
+  const RT_VERSION='4.9.8';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1765,7 +1765,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-497';
+    style.id = 'tn-style-498';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1776,7 +1776,7 @@
       .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
-      .rt-card img{position:absolute;left:0;top:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
+      .rt-card img{position:absolute;left:-150%;top:-150%;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
