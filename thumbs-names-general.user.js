@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.2';
+  const RT_VERSION='4.9.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2503,17 +2503,40 @@
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
       sizeText(durSec).then(s=>{if(s)meta.textContent=fmt(durSec)+'  ·  '+s;});
-      // One real frame of this video (current player frame), never the storyboard grid.
-      try{if(v&&v.videoWidth&&v.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/v.videoWidth,180/v.videoHeight);x.drawImage(v,(320-v.videoWidth*sc)/2,(180-v.videoHeight*sc)/2,v.videoWidth*sc,v.videoHeight*sc);const img=document.createElement('img');img.src=c.toDataURL('image/jpeg',.85);img.style.cssText='width:100%;height:100%;object-fit:cover';const th=card.querySelector('#rp-thumb');th.textContent='';th.appendChild(img);}}catch(e){}
+      // One real frame of this video, never the storyboard grid. The player
+      // often has no decoded frame at click time (poster only), so keep
+      // retrying on media events + polling, and nudge loading (muted,
+      // restored afterwards) until a frame is captured.
+      (function captureThumb(){
+        const th=card.querySelector('#rp-thumb');let done=false,tries=0;
+        const show=src=>{if(done||!document.body.contains(th))return;done=true;const img=document.createElement('img');img.src=src;img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);};
+        const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
+          try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
+            // Reject an all-black frame (not yet decoded): sample pixels.
+            const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
+            if(sum>200){show(c.toDataURL('image/jpeg',.85));return true;}}}catch(e){}
+          return false;};
+        if(grab())return;
+        const vv=videoEl()||v;
+        if(vv&&vv.poster){const pi=document.createElement('img');pi.src=vv.poster;pi.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(pi);}
+        if(!vv)return;
+        const wasPaused=vv.paused,wasMuted=vv.muted;
+        const restore=()=>{try{if(wasPaused&&!vv.paused)vv.pause();vv.muted=wasMuted;}catch(e){}};
+        const attempt=()=>{if(done){restore();return;}if(grab()){restore();return;}
+          if(++tries>40||!document.body.contains(th)){restore();return;}setTimeout(attempt,300);};
+        ['loadeddata','canplay','seeked','playing','timeupdate'].forEach(ev=>vv.addEventListener(ev,()=>{if(grab())restore();}));
+        try{vv.muted=true;const pr=vv.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
+        setTimeout(attempt,300);
+      })();
       let mode='full';const rows=[{s:'',e:''}];
       const modesEl=card.querySelector('#rp-modes'),body=card.querySelector('#rp-body'),err=card.querySelector('#rp-err'),sendBtn=card.querySelector('#rp-send');
-      const inputCss='background:#0B0E14;border:1px solid #2E3B55;border-radius:8px;padding:9px 12px;color:#E6EDF7;width:96px;font:14px "Segoe UI",system-ui;text-align:center;box-sizing:border-box';
+      const inputCss='background:#0B0E14;border:1px solid #2E3B55;border-radius:8px;padding:9px 12px;color:#E6EDF7;width:100%;min-width:0;font:14px "Segoe UI",system-ui;text-align:center;box-sizing:border-box';
       function renderModes(){modesEl.innerHTML='';[['full','Full Video'],['clip','Clip'],['multi','Multi-Clip']].forEach(([m,label])=>{const b=document.createElement('button');b.textContent=label;b.style.cssText='flex:1;padding:9px;border:0;border-radius:8px;cursor:pointer;font:600 13px "Segoe UI",system-ui;'+(mode===m?'background:#2563EB;color:#fff':'background:none;color:#B8C4D8');b.onclick=()=>{mode=m;render();};modesEl.appendChild(b);});}
       function clipRow(i){
         const box=document.createElement('div');box.style.cssText='background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;margin-top:10px';
         const len=()=>{const s=parseTime(rows[i].s),e=parseTime(rows[i].e);return s!=null&&e!=null&&e>s?'Length '+fmt(e-s):'';};
         box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>Clip '+(i+1)+'</b><span class="rp-len" style="color:#8FA3BF;font-size:13px"></span></div>';
-        const line=document.createElement('div');line.style.cssText='display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap';
+        const line=document.createElement('div');line.style.cssText='display:grid;grid-template-columns:44px 1fr auto;gap:8px;margin-top:10px;align-items:center';
         const mk=(label,key)=>{const lab=document.createElement('span');lab.textContent=label;lab.style.cssText='color:#8FA3BF;font-size:13px';const inp=document.createElement('input');inp.value=rows[i][key];inp.style.cssText=inputCss;inp.autocomplete='off';inp.addEventListener('input',()=>{rows[i][key]=inp.value;box.querySelector('.rp-len').textContent=len();totals();});inp.addEventListener('keydown',e=>e.stopPropagation());const now=document.createElement('button');now.textContent='Now';now.title='Use current player time';now.style.cssText='background:#1E2534;color:#B8C4D8;border:0;border-radius:8px;padding:9px 10px;cursor:pointer;font-size:12px';now.onclick=()=>{const vv=videoEl();if(vv){rows[i][key]=fmt(vv.currentTime);inp.value=rows[i][key];box.querySelector('.rp-len').textContent=len();totals();}};line.append(lab,inp,now);};
         mk('Start','s');mk('End','e');
         if(mode==='multi'&&rows.length>1){const del=document.createElement('button');del.textContent='✕';del.style.cssText='background:none;border:0;color:#F87171;cursor:pointer;font-size:15px';del.onclick=()=>{rows.splice(i,1);render();};line.appendChild(del);}
