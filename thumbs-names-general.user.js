@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.25
+// @version      4.9.26
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.25';
+  const RT_VERSION='4.9.26';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1772,7 +1772,7 @@
   function injectStyle() {
     document.querySelectorAll('[id^="tn-style"]').forEach(e=>e.remove());
     const style = document.createElement('style');
-    style.id = 'tn-style-4924';
+    style.id = 'tn-style-4926';
     style.textContent = `
       .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
         gap:14px;width:100%;margin:10px 0 20px}
@@ -1802,10 +1802,13 @@
     return [...new Set(out)];
   }
   function tileScore(ctx,x,y,w,h){
-    try{const d=ctx.getImageData(x,y,w,h).data;let sum=0,dark=0,n=0;
-      for(let i=0;i<d.length;i+=16){const l=d[i]+d[i+1]+d[i+2];sum+=l;if(l<75)dark++;n++;}
-      const avg=sum/Math.max(1,n);return {avg,darkFrac:dark/Math.max(1,n)};
-    }catch(e){return {avg:0,darkFrac:1};}
+    try{const d=ctx.getImageData(x,y,w,h).data;let sum=0,dark=0,white=0,n=0;
+      for(let i=0;i<d.length;i+=16){const l=d[i]+d[i+1]+d[i+2];sum+=l;if(l<75)dark++;if(d[i]>235&&d[i+1]>235&&d[i+2]>235)white++;n++;}
+      const avg=sum/Math.max(1,n);
+      let varSum=0;for(let i=0;i<d.length;i+=16){const l=d[i]+d[i+1]+d[i+2];varSum+=(l-avg)*(l-avg);}
+      const detail=Math.sqrt(varSum/Math.max(1,n));
+      return {avg,darkFrac:dark/Math.max(1,n),whiteFrac:white/Math.max(1,n),detail};
+    }catch(e){return {avg:0,darkFrac:1,whiteFrac:1,detail:0};}
   }
   // Storyboard seam detection (same as the download panel): a contact
   // sheet's total ratio is a normal 16:9, so ratio alone never crops it --
@@ -1857,8 +1860,11 @@
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
       const sc=tileScore(sctx,c*tw,r*th,tw,th); // score the whole tile, not just its corner
       if(sc.avg<30||sc.darkFrac>0.6)continue; // black tile
-      const centerBonus=(r>0&&r<rows-1)&&(c>0&&c<cols-1)?15:0;
-      const score=sc.avg+centerBonus;
+      if(sc.whiteFrac>0.45||sc.avg>640)continue; // white/empty placeholder tile -- brightest-wins picked these, leaving light empty cards
+      if(sc.detail<18)continue; // flat tile, no picture content
+      const centerBonus=(r>0&&r<rows-1)&&(c>0&&c<cols-1)?40:0;
+      const brightPenalty=Math.abs(sc.avg-320)/8;
+      const score=sc.detail*2+centerBonus-brightPenalty;
       if(!best||score>best.score)best={c,r,score};
     }
     if(!best)return null;
