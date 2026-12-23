@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.3.0
+// @version      4.3.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.3.0';
+  const RT_VERSION='4.3.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2817,6 +2817,8 @@
     setInterval(hide,1000);hide();
     const hide2=()=>{document.querySelectorAll('a,button,div,span,textarea,input').forEach(e=>{const t=(e.textContent||e.placeholder||'').trim();if(/^(Recordings of .+|Recommended|See all|Leave your comment|Comment)$/i.test(t)){let sec=e;for(let i=0;i<3&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelector('textarea'))break;}if(sec&&sec!==document.body&&!sec.querySelector('video'))sec.style.display='none';else e.style.display='none';}});};
     setInterval(hide2,1000);hide2();
+    const hide3=()=>{document.querySelectorAll('a,button,div,span,img').forEach(e=>{const t=(e.textContent||e.alt||e.src||'').trim();if(/^(Recordings|Performers|Live|Clips|Kinks|Shared|Threads|Affiliate|Recubot|Cumpilot|Best)$/i.test(t.replace(/[^A-Za-z ]/g,'').trim())||/JINGLE YOUR BELLS|xmas2026/i.test(t)){let sec=e;for(let i=0;i<3&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelectorAll('a').length>=5||/JINGLE/i.test(sec.textContent||''))break;}if(sec&&sec!==document.body&&!sec.querySelector('video'))sec.style.display='none';}});};
+    setInterval(hide3,1000);hide3();
   })();
 
   run();
