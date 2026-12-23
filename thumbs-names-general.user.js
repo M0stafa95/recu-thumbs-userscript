@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.4.4
+// @version      4.4.5
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.4.4';
+  const RT_VERSION='4.4.5';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2672,7 +2672,7 @@
       const show=isVideo()||!!performer();
       let top=document.getElementById('recu-actions-top'),bottom=document.getElementById('recu-actions-bottom');
       if(!show){top&&top.remove();bottom&&bottom.remove();return;}
-      bottom=makeStack('recu-actions-bottom');
+      bottom=/\/video\//.test(location.pathname)?null:makeStack('recu-actions-bottom');
       bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
       bottom.querySelector('.recu-down-btn').style.display='none'; // bottom RecuDown removed
       bottom.querySelector('.recu-cam-btn').style.display=isVideo()?'none':'';
@@ -2807,7 +2807,7 @@
 
   // Similar Recordings beside video
   (()=>{if(!/\/video\/|\/performer\//.test(location.pathname))return;
-    const move=()=>{const h=[...document.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));if(!h||h.dataset.rtMoved)return;
+    const move=()=>{const h=[...document.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));if(!h)return;
       let sec=h.parentElement;if(sec&&sec.querySelectorAll('a[href*="/video/"]').length<2)sec=sec.parentElement;if(!sec||sec===document.body||sec.querySelector('video'))return;
       h.dataset.rtMoved='1';sec.style.cssText='position:fixed;top:230px;right:10px;width:330px;max-height:calc(100vh - 80px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';
       document.body.appendChild(sec);sec.id='rt-similar';const cnt=new Set([...sec.querySelectorAll('a[href*="/video/"]')].map(a=>(a.href.match(/\/([^/]+)\/video\//)||[])[1])).size;const sb=document.getElementById('recu-similar-btn');if(sb)sb.textContent='Similar 👁 '+cnt;const seen=new Set();sec.querySelectorAll('a[href*="/video/"]').forEach(a=>{const id=(a.href.match(/\/([^/]+)\/video\//)||[])[1]||a.href;if(seen.has(id)){a.style.display='none';if(a.parentElement&&a.parentElement!==sec)a.parentElement.style.display='none';}else seen.add(id);});
@@ -2818,7 +2818,7 @@
     setInterval(hide,1000);hide();
     const hide2=()=>{document.querySelectorAll('a,button,div,span,textarea,input').forEach(e=>{const t=(e.textContent||e.placeholder||'').trim();if(/^(Recordings of .+|Recommended|See all|Leave your comment|Comment)$/i.test(t)){let sec=e;for(let i=0;i<3&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelector('textarea'))break;}if(sec&&sec!==document.body&&!sec.querySelector('video')&&sec.offsetHeight<1200)sec.style.display='none';else e.style.display='none';}});};
     setInterval(hide2,1000);hide2();
-    const hide3=()=>{document.querySelectorAll('a,button,img').forEach(e=>{const t=(e.textContent||e.alt||e.src||'').trim();if(/^(Recordings|Performers|Live|Clips|Kinks|Shared|Threads|Affiliate|Recubot|Cumpilot|Best)$/i.test(t.replace(/[^A-Za-z ]/g,'').trim())||/xmas2026|JINGLE|Buy year of Ultimate/i.test(t)){e.style.display='none';if(e.parentElement&&e.parentElement.offsetHeight<200&&!e.parentElement.querySelector('video'))e.parentElement.style.display='none';}});};setInterval(hide3,1000);hide3();
+    const hide3=()=>{document.querySelectorAll('a,button,img').forEach(e=>{const t=(e.textContent||e.alt||e.src||'').trim();if(/^(Recordings|Performers|Live|Clips|Kinks|Shared|Threads|Affiliate|Recubot|Cumpilot|Best)$/i.test(t.replace(/[^A-Za-z ]/g,'').trim())||/xmas2026|JINGLE|Buy year of Ultimate|free trial|Try it FREE|Unlock Premium/i.test(t)){e.style.display='none';if(e.parentElement&&e.parentElement.offsetHeight<200&&!e.parentElement.querySelector('video'))e.parentElement.style.display='none';}});};setInterval(hide3,1000);hide3();
   })();
 
   run();
