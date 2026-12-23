@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.5.2
+// @version      4.5.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.5.2';
+  const RT_VERSION='4.5.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2811,10 +2811,8 @@
       sec.querySelectorAll('button,a').forEach(b=>{if(/show more|›|»/i.test(b.textContent||''))b.click();});
       sec.querySelectorAll('*').forEach(e=>{if(e.style.display==='none')return;e.style.maxWidth='100%';e.style.transform='none';if(e.querySelector&&e.querySelector('a[href*="/video/"]')){e.style.display='block';e.style.width='100%';e.style.height='auto';e.style.overflow='visible';}});};
     setInterval(move,1000);move();
-    const hide=()=>{document.querySelectorAll('h1,h2,h3,div,span').forEach(e=>{if(/^(Recommended Recordings|.+'s (Recordings|Clips))$/i.test((e.textContent||'').trim())){let sec=e.parentElement;if(sec&&sec.querySelectorAll('a[href*="/video/"]').length<2)sec=sec.parentElement;if(sec&&sec!==document.body&&!sec.querySelector('video')&&sec.offsetHeight<1200)sec.style.display='none';}});};
-    setInterval(hide,1000);hide();
-    const hide2=()=>{document.querySelectorAll('a,button,div,span,textarea,input').forEach(e=>{const t=(e.textContent||e.placeholder||'').trim();if(/^(Recordings of .+|Recommended|See all|Leave your comment|Comment)$/i.test(t)){let sec=e;for(let i=0;i<3&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelector('textarea'))break;}if(sec&&sec!==document.body&&!sec.querySelector('video')&&sec.offsetHeight<1200)sec.style.display='none';else e.style.display='none';}});};
-    setInterval(hide2,1000);hide2();
+    
+    
     
   })();
 
