@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.0
+// @version      4.9.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.0';
+  const RT_VERSION='4.9.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1361,7 +1361,7 @@
 
   const CACHE_KEY = 'performer-info-cache-v9'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
-  const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
+  const CONCURRENCY = 4; // merged: profile fetches are shared with the filter, no duplicate storm
 
   // === PURE START ===
   function normalizeSexValue(v) {
@@ -1776,11 +1776,8 @@
       .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
-      /* Source thumbs are contact sheets (tiled frames in one image):
-         scale 4x and crop to the first frame so one image fills the card. */
-      .rt-card img{position:absolute;inset:0;width:400%;height:400%;max-width:none;
-        object-fit:cover;object-position:0 0;display:block}
-      .rt-card img.rt-single{width:100%;height:100%}
+      .rt-card img{position:absolute;inset:0;width:100%;height:100%;max-width:none;
+        object-fit:cover;object-position:center;display:block}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1987,7 +1984,6 @@
                     if(total&&white/total>0.82) black=true; // Chaturbate logo on white = placeholder
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
-                    if (img.naturalWidth < 640) img.classList.add('rt-single');
                     box.textContent = ''; box.appendChild(img); resolve(true);
                   } else resolve(false);
                 };
@@ -2002,7 +1998,7 @@
             if (gen !== generation) return;
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
-            if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
+            if (round < 2) { box.textContent = 'loading…'; retry.push({ name, href }); }
             else { box.textContent = 'no thumb'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
           }
           update();
@@ -2750,122 +2746,6 @@
     window.addEventListener('resize',schedule);
     let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
-  })();
-
-  // Harvest v3.9.4: fetch index pages + performer likes, download JSON
-  // with embedded thumbs. Fixes vs 3.9.3 (same/stuck results):
-  //  - every fetch has a 15s timeout (a hung shield request froze 0/N)
-  //  - button shows its version, so old vs new code is visible at a glance
-  //  - a name is marked seen ONLY after its image is embedded; failures
-  //    are retried next run instead of being skipped forever
-  //  - sheet embedded at up to 1024px wide, aspect preserved (256x256
-  //    squash made each of the 16 tiles 64px and distorted face ratios)
-  //  - thumb picked from video links first, logo/avatar/og excluded
-  //  - Alt+click clears the seen list; Shift+click asks how many pages
-  (function(){
-    if(!/recutrans\.me|recu\.me/.test(location.hostname))return;
-    if(!/\/performers/.test(location.pathname))return;
-    const btn=document.createElement('button');
-    btn.id='rt-harvest-btn';btn.type='button';
-    const idle=()=>{btn.textContent='🌾 احصد الثامب v'+RT_VERSION;};
-    idle();
-    btn.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483646;background:#ffb300;color:#111;border:0;border-radius:10px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5)';
-    let busy=false;
-    const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-    const fetchT=async (url,opts)=>{
-      const ctl=new AbortController();
-      const t=setTimeout(()=>ctl.abort(),15000);
-      try{return await fetch(url,Object.assign({},opts,{signal:ctl.signal}));}
-      finally{clearTimeout(t);}
-    };
-    const fetchText=async url=>{
-      for(let i=0;i<3;i++){
-        try{const r=await fetchT(url,{credentials:'include'});if(r.ok)return await r.text();}catch(e){}
-        await sleep(1500);
-      }
-      return '';
-    };
-    const pickThumb=doc=>{
-      const bad=/logo|avatar|placeholder|og[-_]?image|recu-og|sprite|icon/i;
-      const cand=[];
-      doc.querySelectorAll('a[href*="/video/"] img, img').forEach((im,idx)=>{
-        const src=im.getAttribute('data-src')||im.getAttribute('src')||'';
-        if(!src||bad.test(src))return;
-        let score=0;
-        if(im.closest('a[href*="/video/"]'))score+=100;
-        if(/xmas|banner|desktop|logo|rcoin/i.test(src))score-=999;if(/mediafront|thumb|preview|poster/i.test(src))score+=30;
-        if(/\.jpe?g(\?|$)/i.test(src))score+=10;
-        cand.push({src:new URL(src,location.origin).href,score:score-idx/1000});
-      });
-      cand.sort((a,b)=>b.score-a.score);
-      return cand.length?cand[0].src:'';
-    };
-    btn.onclick=async e=>{
-      if(busy)return;
-      if(e&&e.altKey){localStorage.removeItem('rt-harvest-seen-v4');btn.textContent='↺ اتمسحت قائمة اللي اتفحصوا v'+RT_VERSION;setTimeout(idle,2500);return;}
-      busy=true;
-      const pages=e&&e.shiftKey?parseInt(prompt('احصد كام صفحة؟','1')||'0',10):1;
-      if(!pages){busy=false;idle();return;}
-      const names=[],seen=new Set(JSON.parse(localStorage.getItem('rt-harvest-seen-v4')||'[]'));
-      const queued=new Set();
-      for(let pg=1;pg<=pages;pg++){
-        btn.textContent='⏳ v'+RT_VERSION+' بيحصد صفحة '+pg+'/'+pages+' ('+names.length+' اسم)';
-        const sm=location.pathname.match(/search:([^/]+)/);
-        const html=await fetchText(location.origin+'/performers/page/'+pg+'/type:all/period:all'+(sm?'/search:'+sm[1]:''));
-        const doc=new DOMParser().parseFromString(html,'text/html');
-        doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
-          const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);
-          if(!m)return;
-          const name=decodeURIComponent(m[1]),key=name.toLowerCase();
-          if(seen.has(key)||queued.has(key))return;
-          queued.add(key);names.push(name);
-        });
-        if(pg<pages){await sleep(3000+Math.random()*2000);if(pg%15===0)await sleep(25000);}
-      }
-      const rows=[];let failed=0;
-      for(let i=0;i<names.length;i++){
-        const name=names[i];
-        btn.textContent='⏳ v'+RT_VERSION+' بيجيب ثامب '+(i+1)+'/'+names.length+' (لقى '+rows.length+'، فشل '+failed+')';
-        try{
-          const html=await fetchText(location.origin+'/performer/'+encodeURIComponent(name)+'/likes');
-          const doc=new DOMParser().parseFromString(html,'text/html');
-          const img=pickThumb(doc);
-          if(!img){failed++;continue;}
-          const row={name,profile:location.origin+'/performer/'+encodeURIComponent(name)+'/likes',thumb:img};
-          const blob=await new Promise(res=>{
-            let done=false;const fin=v=>{if(!done){done=true;res(v);}};
-            try{
-              window.__rtGM.xhr({method:'GET',url:img,responseType:'arraybuffer',timeout:15000,
-                onload:r=>fin(r.status>=200&&r.status<400?new Blob([r.response]):null),
-                onerror:()=>fin(null),ontimeout:()=>fin(null),onabort:()=>fin(null)});
-            }catch(e){fin(null);}
-            setTimeout(()=>fin(null),16000);
-          });
-          if(!blob){failed++;continue;}
-          const bmp=await createImageBitmap(blob);
-          const scale=Math.min(1,1024/bmp.width);
-          const cv=document.createElement('canvas');
-          cv.width=Math.max(1,Math.round(bmp.width*scale));
-          cv.height=Math.max(1,Math.round(bmp.height*scale));
-          cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
-          row.thumbnail_data=cv.toDataURL('image/jpeg',0.85);
-          rows.push(row);
-          seen.add(name.toLowerCase()); // only now: success, never on failure
-        }catch(err){failed++;}
-        if(i%20===19){try{localStorage.setItem('rt-harvest-seen-v4',JSON.stringify([...seen]));}catch(err){}}
-        await sleep(250);
-      }
-      try{localStorage.setItem('rt-harvest-seen-v4',JSON.stringify([...seen]));}catch(err){}
-      const blob=new Blob([JSON.stringify(rows,null,1)],{type:'application/json'});
-      const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-      a.download='recu-thumbs-v'+RT_VERSION+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
-      document.body.appendChild(a);a.click();a.remove();
-      btn.textContent='✅ v'+RT_VERSION+' خلص: '+rows.length+' اسم، فشل '+failed+' (هيتعادوا المرة الجاية)';
-      busy=false;
-    };
-    const mount=()=>{if(document.body&&!document.getElementById('rt-harvest-btn'))document.body.appendChild(btn);};
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
-    setInterval(mount,3000);
   })();
 
   // Similar accounts panel + video-page cleanup (4.8.0).
