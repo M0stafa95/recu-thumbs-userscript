@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.19
+// @version      4.9.20
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.19';
+  const RT_VERSION='4.9.20';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2592,7 +2592,7 @@
           // A real grid has both directions; one weak direction still crops.
           return{cols,rows};
         }catch(e){return 'tainted';}};
-        const cropCentre=(img,g)=>{const cw=img.naturalWidth/g.cols,ch=img.naturalHeight/g.rows,c=document.createElement('canvas');c.width=320;c.height=180;c.getContext('2d').drawImage(img,cw*Math.floor(g.cols/2),ch*Math.floor(g.rows/2),cw,ch,0,0,320,180);return c.toDataURL('image/jpeg',.85);};
+        const cropCentre=(img,g)=>{const cw=img.naturalWidth/g.cols,ch=img.naturalHeight/g.rows,c=document.createElement('canvas');c.width=640;c.height=360;const cx2=c.getContext('2d');cx2.imageSmoothingEnabled=true;cx2.imageSmoothingQuality='high';cx2.drawImage(img,cw*Math.floor(g.cols/2),ch*Math.floor(g.rows/2),cw,ch,0,0,640,360);return c.toDataURL('image/jpeg',.92);};
         // Verify a candidate actually loads (broken poster/og used to leave
         // a blank box and block every later fallback). Storyboard grids are
         // centre-cropped to one cell so the panel shows a single frame.
@@ -2605,7 +2605,7 @@
               if(!req)return res(false);
               req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;
                 if(!b||b.size<500)return res(false);
-                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{const g=detectGrid(im2);res(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>res(show(fr.result,false));im2.src=fr.result;};fr.onerror=()=>res(false);fr.readAsDataURL(b);},
+                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{window.__rpThumbUrl=abs;const g=detectGrid(im2);res(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>{window.__rpThumbUrl=abs;res(show(fr.result,false));};im2.src=fr.result;};fr.onerror=()=>res(false);fr.readAsDataURL(b);},
                 onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};
           const img=new Image();
           img.onload=()=>{if(done||tempShown||!img.naturalWidth)return res(false);window.__rpThumbUrl=abs;
@@ -2616,7 +2616,7 @@
           img.src=abs;
         });
         const candidates=()=>{const out=[],seen=new Set();
-          const push=u=>{if(u&&!seen.has(u)){seen.add(u);out.push(u);}};
+          const push=u=>{if(!u)return;try{for(const v of largerVariants(new URL(u,location.href).href))if(!seen.has(v)){seen.add(v);out.push(v);}}catch(e){}if(!seen.has(u)){seen.add(u);out.push(u);}};
           const vv=videoEl()||v;if(vv)push(vv.poster);
           document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],meta[property="og:image:secure_url"]').forEach(m=>push(m.content));
           document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{try{const j=JSON.parse(sc.textContent);(Array.isArray(j)?j:[j]).forEach(o=>{if(o&&o.thumbnailUrl)push(Array.isArray(o.thumbnailUrl)?o.thumbnailUrl[0]:o.thumbnailUrl);});}catch(e){}});
