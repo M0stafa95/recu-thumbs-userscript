@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.10
+// @version      4.9.11
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.9';
+  const RT_VERSION='4.9.11';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1776,13 +1776,55 @@
       .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
         align-items:center;justify-content:center;color:#777;font:14px system-ui;
         overflow:hidden}
-      .rt-card img{position:absolute;left:-100%;top:-100%;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block}
+      .rt-card img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;display:block}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       #rt-thumbs-counter,#rt-thumbs-toggle{display:none!important}
     `;
     document.head.appendChild(style);
+  }
+
+  // Pick the clearest single tile from a contact sheet at native resolution
+  // (no 400% CSS upscale -> no pixelation), rejecting black tiles. Tries a
+  // larger source variant first when the URL carries a size token.
+  function largerVariants(url){
+    const out=[];
+    const swaps=[[/\/(160|240|320|400|480|640)(?=[x\/_.-])/g,'/1280'],[/([?&](?:w|width)=)(160|240|320|400|480|640)\b/g,'$11280'],[/_(160|240|320|400|480|640)(?=[._-])/g,'_1280'],[/-(160|240|320|400|480|640)x\d+/g,'-1280x720']];
+    for(const [re,rep] of swaps){const u=url.replace(re,rep);if(u!==url)out.push(u);}
+    return [...new Set(out)];
+  }
+  function tileScore(ctx,x,y,w,h){
+    try{const d=ctx.getImageData(x,y,w,h).data;let sum=0,dark=0,n=0;
+      for(let i=0;i<d.length;i+=16){const l=d[i]+d[i+1]+d[i+2];sum+=l;if(l<75)dark++;n++;}
+      const avg=sum/Math.max(1,n);return {avg,darkFrac:dark/Math.max(1,n)};
+    }catch(e){return {avg:0,darkFrac:1};}
+  }
+  function bestTileDataUrl(img){
+    const W=img.naturalWidth,H=img.naturalHeight;if(!W||!H)return null;
+    const sheet=document.createElement('canvas');sheet.width=W;sheet.height=H;
+    const sctx=sheet.getContext('2d',{willReadFrequently:true});
+    try{sctx.drawImage(img,0,0);}catch(e){return null;}
+    const aspect=W/H;
+    // Contact sheets are near-square grids; single frames are 16:9-ish.
+    const cols=aspect>0.75&&aspect<1.4?4:1, rows=cols===4?4:1;
+    const tw=Math.floor(W/cols),th=Math.floor(H/rows);
+    let best=null;
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+      const sc=tileScore(sctx,c*tw,r*th,Math.min(tw,64),Math.min(th,64));
+      if(sc.avg<30||sc.darkFrac>0.6)continue; // black tile
+      const centerBonus=(r===1||r===2)&&(c===1||c===2)?15:0;
+      const score=sc.avg+centerBonus;
+      if(!best||score>best.score)best={c,r,score};
+    }
+    if(!best)return null;
+    const out=document.createElement('canvas');
+    // Upscale at most 2x with smoothing: soft, never blocky-pixelated.
+    const scale=Math.min(2,Math.max(1,640/tw));
+    out.width=Math.round(tw*scale);out.height=Math.round(th*scale);
+    const octx=out.getContext('2d');octx.imageSmoothingEnabled=true;octx.imageSmoothingQuality='high';
+    octx.drawImage(sheet,best.c*tw,best.r*th,tw,th,0,0,out.width,out.height);
+    try{return out.toDataURL('image/jpeg',0.88);}catch(e){return null;}
   }
 
   function isBigImg(img) {
@@ -1959,7 +2001,8 @@
             if (gen !== generation) return;
             card.dataset.sex = info.sex || 'unknown';
             if (info.noRecordings) { box.textContent = 'no recordings'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
-            const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
+            const rawCandidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
+            const candidates = [...new Set(rawCandidates.flatMap(u=>[...largerVariants(u),u]))];
             let loaded = false;
             for (const src of candidates) {
               loaded = await new Promise((resolve) => {
@@ -1983,7 +2026,9 @@
                     if(total&&white/total>0.82) black=true; let red=0;for(let i=0;i<d.length;i+=16){if(d[i]>90&&d[i+1]<70&&d[i+2]<70)red++;} if(total&&red/total>0.35&&white/total>0.15) black=true; // Chaturbate logo on white = placeholder
                   } catch (e) {}
                   if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
-                    box.textContent = ''; box.appendChild(img); resolve(true);
+                    const dataUrl = bestTileDataUrl(img);
+                    if (dataUrl) { img.src = dataUrl; box.textContent=''; box.appendChild(img); resolve(true); }
+                    else resolve(false);
                   } else resolve(false);
                 };
                 img.onerror = () => { clearTimeout(to); resolve(false); };
@@ -2493,7 +2538,7 @@
       card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
-      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.10</div></div></div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.11</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
@@ -2911,40 +2956,42 @@
       if(el.matches('main,header,nav')||el.querySelector('video,iframe'))return;
       el.style.setProperty('display','none','important');
     };
-    const clean=()=>{document.querySelectorAll('h1,h2,h3,h4').forEach(e=>{const t=(e.textContent||'').trim();if(/Recommended Recordings|['’]s Recordings|Similar Recordings/i.test(t)){e.style.setProperty('display','none','important');let n=e.nextElementSibling;while(n){n.style.setProperty('display','none','important');n=n.nextElementSibling;}}});document.querySelectorAll('textarea,a[href*="AfterVideo"],a[href*="afterVideo"]').forEach(e=>{e.style.setProperty('display','none','important');if(e.parentElement)e.parentElement.style.setProperty('display','none','important');});['performerListAfterVideo','recommendListAfterVideo','similarListAfterVideo','similarAfterVideo'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.setProperty('display','none','important');});
-      document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p,a,button,li,textarea').forEach(e=>{
-        const t=(e.textContent||e.placeholder||'').replace(/\s+/g,' ').trim();
-        if(e.tagName==='TEXTAREA')return hideBlock(e,'');
-        if(t.length>80)return;
-        if(/^(Recordings|Recommended recordings|Recommended Recordings|Recommended Videos|.+['’]s (Recordings|Clips)|.+ recordings)$/i.test(t))hideBlock(e,'a[href*="/video/"],a[href*="/clip"]');
-        else if(/^(Recordings of .+|Recommended|Similar|See all|Comment|Leave your comment|Leave a comment.*|Post Comment|Details|Comments|Report)$/i.test(t)&&!e.closest('[data-rt-similar-src]'))hideBlock(e,'');
+    const clean=()=>{
+      // Recommended/Similar grids stay visible (user order). Only the
+      // comment box is hidden; the Clips section is hideClips' job.
+      document.querySelectorAll('textarea').forEach(e=>{
+        const t=(e.placeholder||'').toLowerCase();
+        if(/comment/.test(t)){e.style.setProperty('display','none','important');}
       });
     };
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
     const hideClips=()=>{
-      if(parts[0]!=='performer')return;
-      document.querySelectorAll('h1,h2,h3,h4,h5').forEach(h=>{
+      document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p').forEach(h=>{
+        if(h.children.length>2)return;
         const t=(h.textContent||'').replace(/\s+/g,' ').trim();
-        if(!/['’]s Clips$/i.test(t))return;
+        if(t.length>60||!/['\u2019]s Clips$/i.test(t))return;
         let el=h;
         while(el.parentElement&&el.parentElement!==document.body){
           const p=el.parentElement;
           if(p.matches('main,header,nav,footer'))break;
-          if(p.querySelectorAll('h1,h2,h3,h4,h5').length>1)break;
-          if(p.querySelector('video'))break;
-          if(p.querySelectorAll('a[href*="/video/"]').length>6)break;
+          if(p.querySelector('video,iframe'))break;
+          if(p.querySelectorAll('a[href*="/video/"]').length>8)break;
+          const heads=[...p.querySelectorAll('h1,h2,h3,h4,h5')].filter(x=>!/['\u2019]s Clips$/i.test((x.textContent||'').trim()));
+          if(heads.length)break;
           el=p;
         }
-        if(el!==h){el.style.setProperty('display','none','important');return;}
-        h.style.setProperty('display','none','important');
-        let n=h.nextElementSibling;
-        while(n&&!/^H[1-5]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
-          if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>6)break;
-          const next=n.nextElementSibling;
-          n.style.setProperty('display','none','important');
-          n=next;
-        }
+        const hide=e=>{if(e)e.style.setProperty('display','none','important');};
+        // Orphan "See all" directly before/after the section.
+        [el.previousElementSibling,el.nextElementSibling,h.previousElementSibling,h.nextElementSibling].forEach(sib=>{
+          if(sib&&/^see all$/i.test((sib.textContent||'').replace(/\s+/g,' ').trim()))hide(sib);
+        });
+        hide(el);
+        if(el===h){let n=h.nextElementSibling;let guard=0;
+          while(n&&guard++<4&&!/^H[1-5]$/.test(n.tagName)&&!n.matches('footer,header,nav')){
+            if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>8)break;
+            const next=n.nextElementSibling;hide(n);n=next;
+          }}
       });
     };
     const tick=()=>{
