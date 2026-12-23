@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.7.1
+// @version      4.7.2
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.7.1';
+  const RT_VERSION='4.7.2';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2802,7 +2802,7 @@
     setInterval(mount,3000);
   })();
 
-  // Similar accounts panel + video-page cleanup (4.7.1).
+  // Similar accounts panel + video-page cleanup (4.7.2).
   // Builds its own panel; never moves the site's DOM.
   (()=>{
     if(!IS_RECU||window.top!==window.self)return;
@@ -2955,8 +2955,8 @@
         const t=(e.textContent||e.placeholder||'').replace(/\s+/g,' ').trim();
         if(e.tagName==='TEXTAREA')return hideBlock(e,'');
         if(t.length>80)return;
-        if(/^(Recordings|Recommended recordings|Recommended Recordings|.+['’]s (Recordings|Clips)|.+ recordings)$/i.test(t))hideBlock(e,'a[href*="/video/"],a[href*="/clip"]');
-        else if(/^(Recordings of .+|Recommended|Similar|See all|Comment|Leave your comment|Comments.*)$/i.test(t)&&!e.closest('[data-rt-similar-src]'))hideBlock(e,'');
+        if(/^(Recordings|Recommended recordings|Recommended Recordings|Recommended Videos|.+['’]s (Recordings|Clips)|.+ recordings)$/i.test(t))hideBlock(e,'a[href*="/video/"],a[href*="/clip"]');
+        else if(/^(Recordings of .+|Recommended|Similar|See all|Comment|Leave your comment|Leave a comment.*|Post Comment|Details|Comments|Report)$/i.test(t)&&!e.closest('[data-rt-similar-src]'))hideBlock(e,'');
       });
     };
     const tick=()=>{
