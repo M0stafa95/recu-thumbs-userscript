@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.1.1
+// @version      4.1.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.1.1';
+  const RT_VERSION='4.1.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -728,7 +728,10 @@
         });
         document.querySelectorAll('div,span,a,h1,h2,h3,h4').forEach(h=>{
           const n=(h.textContent||'').trim();
-          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
+          // A heading candidate must contain a letter: distance badges
+          // ("0.900"), ages ("26") and percentages are not names, and
+          // searching them wastes requests and triggers the site shield.
+          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!/[A-Za-z]/.test(n))return;
           if(/^(chaturbate|camgirlfinder|models|search|images)$/i.test(n))return;
           if(!isVisible(h))return;
           const meta=cardMeta(h);
@@ -751,7 +754,7 @@
         if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
         const anchor=qualifying[0];
         const picked=qualifying.slice(0,60);
-        return {names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
+        return {debug:all.filter(c=>c.heading).map(c=>c.name+':'+c.distance).join(','),names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
       let panel=null;
