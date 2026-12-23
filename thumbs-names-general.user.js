@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.6.0
+// @version      4.7.0
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.6.0';
+  const RT_VERSION='4.7.0';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2661,7 +2661,7 @@
       box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
       box.append(
         makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Send this video to RecuDownloader',()=>send()),
-        makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',async b=>{let sec=document.getElementById('rt-similar');if(sec){sec.style.display=sec.style.display==='none'?'':'none';return;}const v=document.querySelector('a[href*="/video/"]');if(!v)return;b.textContent='Similar …';try{const html=await(await fetch(v.href)).text();const doc=new DOMParser().parseFromString(html,'text/html');sec=document.createElement('div');sec.id='rt-similar';sec.innerHTML='<h3>Similar Recordings</h3>';sec.style.cssText='position:fixed;top:120px;right:10px;width:330px;max-height:calc(100vh - 140px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';const seen=new Set();doc.querySelectorAll('a[href*="/video/"]').forEach(a=>{const href=a.getAttribute('href')||a.href;const id=(href.match(/\/([^/]+)\/video\//)||[])[1];if(!id||seen.has(id)||id===location.pathname.split('/')[2])return;seen.add(id);const img=a.querySelector('img');const d=document.createElement('div');d.innerHTML='<a href="'+href+'" style="color:#fff">'+(img?'<img src="'+img.src+'" style="width:100%">':'')+'<div>'+id+'</div></a>';sec.appendChild(d);});document.body.appendChild(sec);b.textContent='Similar 👁 '+seen.size;}catch(e){b.textContent='Similar 👁';}}),
+        makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',()=>window.__rtSimilar&&window.__rtSimilar.toggle()),
         makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
         makeBtn('recu-cam-btn','📷','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
       );
@@ -2802,20 +2802,179 @@
     setInterval(mount,3000);
   })();
 
-  // Similar Recordings beside video
-  (()=>{if(!/\/video\/|\/performer\//.test(location.pathname))return;
-    const move=()=>{const h=[...document.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));if(!h)return;
-      let sec=h.parentElement;if(sec&&sec.querySelectorAll('a[href*="/video/"]').length<2)sec=sec.parentElement;if(!sec||sec===document.body||sec.querySelector('video'))return;
-      const wasHidden=sec.style.display==='none';h.dataset.rtMoved='1';sec.style.cssText='position:fixed;top:230px;right:10px;width:330px;max-height:calc(100vh - 80px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';
-      document.body.appendChild(sec);sec.id='rt-similar';if(wasHidden)sec.style.display='none';const cnt=new Set([...sec.querySelectorAll('a[href*="/video/"]')].map(a=>(a.href.match(/\/([^/]+)\/video\//)||[])[1])).size;const sb=document.querySelector('.recu-similar-btn');if(sb)sb.textContent='Similar 👁 '+cnt;const seen=new Set();sec.querySelectorAll('a[href*="/video/"]').forEach(a=>{const id=(a.href.match(/\/([^/]+)\/video\//)||[])[1]||a.href;if(seen.has(id)){let c=a;while(c.parentElement&&c.parentElement!==sec&&c.parentElement.querySelectorAll('a[href*="/video/"]').length===1)c=c.parentElement;c.style.cssText+=';display:none!important';}else seen.add(id);});
-      sec.querySelectorAll('button,a').forEach(b=>{if(/show more|›|»/i.test(b.textContent||''))b.click();});
-      sec.querySelectorAll('*').forEach(e=>{if(e.style.display==='none')return;e.style.maxWidth='100%';e.style.transform='none';if(e.querySelector&&e.querySelector('a[href*="/video/"]')){e.style.display='block';e.style.width='100%';e.style.height='auto';e.style.overflow='visible';}});};
-    setInterval(move,1000);move();
-    
-    
-    
-const hide=()=>{document.querySelectorAll('h1,h2,h3,div,span').forEach(e=>{if(/^(Recommended Recordings|.+'s (Recordings|Clips))$/i.test((e.textContent||'').trim())){let sec=e.parentElement;if(sec&&sec.querySelectorAll('a[href*="/video/"]').length<2)sec=sec.parentElement;if(sec&&sec!==document.body&&!sec.querySelector('video')&&sec.offsetHeight<1200)sec.style.display='none';}});};setInterval(hide,1000);hide();
-    const hide2=()=>{document.querySelectorAll('a,button,div,span,textarea,input').forEach(e=>{const t=(e.textContent||e.placeholder||'').trim();if(/^(Recordings of .+|Recommended|See all|Leave your comment|Comment)$/i.test(t)){let sec=e;for(let i=0;i<3&&sec.parentElement;i++){sec=sec.parentElement;if(sec.querySelector('textarea'))break;}if(sec&&sec!==document.body&&!sec.querySelector('video')&&sec.offsetHeight<1200)sec.style.display='none';else e.style.display='none';}});};setInterval(hide2,1000);hide2();
+  // Similar accounts panel + video-page cleanup (4.7.0).
+  // Builds its own panel; never moves the site's DOM.
+  (()=>{
+    if(!IS_RECU||window.top!==window.self)return;
+    const isVideo=/\/video\/[^/]+/.test(location.pathname);
+    const parts=location.pathname.split('/').filter(Boolean);
+    const current=(parts[0]==='performer'?parts[1]:(parts[1]==='video'?parts[0]:''))||'';
+    if(!current)return;
+    const dec=v=>{try{return decodeURIComponent(v);}catch(e){return v;}};
+    const me=dec(current).toLowerCase();
+    const accounts=new Map(); // lowercase name -> {name,thumb}
+    const fetched=new Set();
+    let state=isVideo?'ready':'idle', open=isVideo, clicks=0, lastClick=0, panel=null, drawn='';
+
+    const vidName=a=>{
+      let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
+      const m=p.match(/^\/performer\/([^/]+)\/video\//)||p.match(/^\/([^/]+)\/video\//);
+      return m?dec(m[1]):'';
+    };
+    const sectionOf=doc=>{
+      const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));
+      for(let el=h&&h.parentElement,i=0;el&&i<4;i++,el=el.parentElement){
+        if(el===doc.body||el.querySelector('video'))return null;
+        if(el.querySelector('a[href*="/video/"]'))return el;
+      }
+      return null;
+    };
+    const thumbIn=a=>{
+      for(const el of [a,...a.querySelectorAll('*')]){
+        const u=el.getAttribute('data-src')||el.getAttribute('data-thumb')||el.getAttribute('data-poster')||
+          (el.tagName==='IMG'?el.getAttribute('src'):'')||((el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/)||[])[1]||'';
+        if(u&&!/^data:|logo|placeholder|blank|recu-og/i.test(u)){try{return new URL(u,location.origin).href;}catch(e){}}
+      }
+      return '';
+    };
+    const addFrom=root=>{
+      root.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+        const n=vidName(a);if(!n||n.toLowerCase()===me)return;
+        const k=n.toLowerCase(),old=accounts.get(k),thumb=thumbIn(a);
+        if(!old)accounts.set(k,{name:n,thumb});else if(!old.thumb&&thumb)old.thumb=thumb;
+      });
+    };
+    const getDoc=async url=>{
+      const r=await fetch(url,{credentials:'same-origin'});
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return new DOMParser().parseFromString(await r.text(),'text/html');
+    };
+    // "See all" / "Show more" that are real links: read those pages too.
+    const followLinks=async sec=>{
+      for(const a of sec.querySelectorAll('a[href]')){
+        if(!/^\W*(see all|show more)\b/i.test((a.textContent||'').trim()))continue;
+        const raw=a.getAttribute('href');if(!raw||/^(#|javascript:)/i.test(raw))continue;
+        let u;try{u=new URL(raw,location.origin);}catch(e){continue;}
+        if(u.origin!==location.origin||fetched.has(u.href)||fetched.size>=10)continue;
+        fetched.add(u.href);
+        try{const doc=await getDoc(u.href);const s2=sectionOf(doc);
+          addFrom(s2||doc.querySelector('main')||doc.body);
+          if(s2)await followLinks(s2);
+        }catch(e){}
+      }
+    };
+
+    const btns=()=>document.querySelectorAll('.recu-similar-btn');
+    const label=()=>{
+      const t='Similar 👁'+(state==='loading'?' …':state==='ready'&&accounts.size?' '+accounts.size:'');
+      btns().forEach(b=>{if(b.textContent!==t)b.textContent=t;});
+    };
+    const place=()=>{
+      const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
+      if(isVideo){
+        const v=document.querySelector('video');const r=v&&v.getBoundingClientRect();
+        const room=r&&r.width&&innerWidth-r.right>=250;
+        let top=r?Math.max(10,r.top):120;
+        if(!room&&stack)top=stack.getBoundingClientRect().bottom+8;
+        panel.style.top=top+'px';panel.style.bottom='auto';
+        panel.style.left=room?r.right+10+'px':'auto';panel.style.right=room?'auto':'10px';
+        panel.style.width=room?Math.min(330,innerWidth-r.right-20)+'px':'280px';
+        panel.style.maxHeight=Math.max(150,innerHeight-top-10)+'px';
+      }else{
+        const h=stack?stack.getBoundingClientRect().height:120;
+        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='300px';
+        panel.style.maxHeight=Math.max(150,innerHeight-h-60)+'px';
+      }
+    };
+    const render=()=>{
+      label();
+      if(!document.body)return;
+      if(!panel){
+        panel=document.createElement('div');panel.id='rt-similar';
+        panel.style.cssText='position:fixed;overflow-y:auto;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
+      }
+      if(!panel.isConnected)document.body.appendChild(panel);
+      const show=open&&(!isVideo||accounts.size>0);
+      panel.style.display=show?'block':'none';
+      if(!show)return;
+      place();
+      const sig=state+'|'+[...accounts.values()].map(x=>x.name+x.thumb).join();
+      if(sig===drawn)return;drawn=sig;
+      panel.textContent='';
+      if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
+      for(const {name,thumb} of accounts.values()){
+        const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';
+        a.style.cssText='display:block;color:#ff8c00;text-align:center;text-decoration:none;margin-bottom:8px';
+        if(thumb){
+          const w=document.createElement('div');w.style.cssText='position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#111';
+          const im=document.createElement('img');im.alt=name;im.loading='lazy';
+          im.style.cssText='position:absolute;left:0;top:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0';
+          im.onload=()=>{if(im.naturalWidth<640){im.style.width=im.style.height='100%';}};
+          im.onerror=()=>w.remove();im.src=thumb;w.appendChild(im);a.appendChild(w);
+        }
+        const s=document.createElement('span');s.textContent=name;a.appendChild(s);panel.appendChild(a);
+      }
+    };
+    const loadForList=async()=>{
+      state='loading';render();
+      try{
+        const link=[...document.querySelectorAll('a[href*="/video/"]')].find(a=>vidName(a).toLowerCase()===me);
+        if(!link)throw new Error('no video link');
+        const sec=sectionOf(await getDoc(new URL(link.getAttribute('href'),location.origin).href));
+        if(!sec)throw new Error('no section');
+        addFrom(sec);await followLinks(sec);
+        state='ready';
+      }catch(e){state='error';}
+      render();
+    };
+    window.__rtSimilar={toggle(){
+      open=!open;
+      if(!isVideo&&open&&(state==='idle'||state==='error'))return loadForList();
+      render();
+    }};
+
+    // --- Hide blocks under the video (video page only) ---
+    const PROTECT='video,iframe,ins,header,nav,main,#rt-similar,[id^="recu-actions"]';
+    const hideBlock=(start,content)=>{
+      const v=document.querySelector('video');
+      if(!v||!(v.compareDocumentPosition(start)&Node.DOCUMENT_POSITION_FOLLOWING))return;
+      let el=start;
+      while(el.parentElement&&el.parentElement!==document.body&&!(content&&(el.matches(content)||el.querySelector(content)))){
+        const p=el.parentElement;
+        if(p.matches(PROTECT)||p.querySelector(PROTECT))break;
+        el=p;
+      }
+      if(el.matches(PROTECT)||el.querySelector(PROTECT))return;
+      el.style.setProperty('display','none','important');
+    };
+    const clean=()=>{
+      document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p,a,button,li,textarea').forEach(e=>{
+        const t=(e.textContent||e.placeholder||'').replace(/\s+/g,' ').trim();
+        if(e.tagName==='TEXTAREA')return hideBlock(e,'');
+        if(t.length>80)return;
+        if(/^(Recommended Recordings|.+['’]s (Recordings|Clips))$/i.test(t))hideBlock(e,'a[href*="/video/"],a[href*="/clip"]');
+        else if(/^(Recordings of .+|Recommended|See all|Comment|Leave your comment)$/i.test(t)&&!e.closest('[data-rt-similar-src]'))hideBlock(e,'');
+      });
+    };
+    const tick=()=>{
+      if(!document.body)return;
+      if(isVideo){
+        const sec=sectionOf(document);
+        if(sec){
+          sec.dataset.rtSimilarSrc='1';addFrom(sec);followLinks(sec);
+          // JS "Show more" buttons only (links are fetched, never clicked).
+          const more=[...sec.querySelectorAll('button,a,div,span')].find(b=>/^\W*show more\b/i.test((b.textContent||'').trim())&&!b.children.length&&
+            (!b.closest('a[href]')||/^(#|javascript:)/i.test(b.closest('a[href]').getAttribute('href'))));
+          if(more&&clicks<15&&Date.now()-lastClick>1200&&getComputedStyle(more).display!=='none'){clicks++;lastClick=Date.now();more.click();}
+          sec.style.setProperty('display','none','important');
+        }
+        clean();
+      }else if(state==='idle'&&[...document.querySelectorAll('a[href*="/video/"]')].some(a=>vidName(a).toLowerCase()===me)){
+        loadForList(); // count on the button before the first click
+      }
+      render();
+    };
+    setInterval(tick,700);
   })();
 
   run();
