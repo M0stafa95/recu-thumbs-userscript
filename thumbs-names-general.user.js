@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.7.3
+// @version      4.7.4
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.7.3';
+  const RT_VERSION='4.7.4';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2675,8 +2675,8 @@
       if(/\/video\//.test(location.pathname)){bottom&&bottom.remove();bottom=null;}else{bottom=makeStack('recu-actions-bottom');bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='';}
       const a=anchorEl();
       if(isVideo()&&a){const r=a.getBoundingClientRect();
-        if(r.width>0&&r.bottom>0&&r.top<innerHeight){top=makeStack('recu-actions-top');top.style.top=Math.max(8,r.top+12)+'px';top.style.right=Math.max(8,innerWidth-r.right+12)+'px';const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.left=Math.max(8,r.left+12)+'px';cam.style.top=Math.max(8,r.top+12)+'px';cam.style.fontSize='22px';cam.style.padding='6px 10px';top.style.bottom='auto';top.style.display='flex';}
-        else{top=makeStack('recu-actions-top');top.style.top='120px';top.style.right='24px';top.style.bottom='auto';top.style.display='flex';}
+        if(r.width>0){top=makeStack('recu-actions-top');top.style.top='auto';top.style.bottom='24px';top.style.right='24px';const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.left=Math.max(8,r.left+12)+'px';cam.style.top=Math.max(8,r.top+12)+'px';cam.style.fontSize='22px';cam.style.padding='6px 10px';top.style.display='flex';}
+        else{top=makeStack('recu-actions-top');top.style.top='auto';top.style.bottom='24px';top.style.right='24px';top.style.display='flex';}
       }else if(top)top.remove();
     }
     let raf=0;const schedule=()=>{if(raf)return;raf=requestAnimationFrame(()=>{raf=0;ensure();});};
@@ -2802,7 +2802,7 @@
     setInterval(mount,3000);
   })();
 
-  // Similar accounts panel + video-page cleanup (4.7.3).
+  // Similar accounts panel + video-page cleanup (4.7.4).
   // Builds its own panel; never moves the site's DOM.
   (()=>{
     if(!IS_RECU||window.top!==window.self)return;
@@ -2871,16 +2871,7 @@
     };
     const place=()=>{
       const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
-      if(isVideo){
-        const v=document.querySelector('video');const r=v&&v.getBoundingClientRect();
-        const room=r&&r.width&&innerWidth-r.right>=250;
-        let top=r?Math.max(10,r.top):120;
-        if(!room&&stack)top=stack.getBoundingClientRect().bottom+8;
-        panel.style.top=top+'px';panel.style.bottom='auto';
-        panel.style.left=room?r.right+10+'px':'auto';panel.style.right=room?'auto':'10px';
-        panel.style.width=room?Math.min(330,innerWidth-r.right-20)+'px':'280px';
-        panel.style.maxHeight=Math.max(150,innerHeight-top-10)+'px';
-      }else{
+      if(false){}else{
         const h=stack?stack.getBoundingClientRect().height:120;
         panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='300px';
         panel.style.maxHeight=Math.max(150,innerHeight-h-60)+'px';
