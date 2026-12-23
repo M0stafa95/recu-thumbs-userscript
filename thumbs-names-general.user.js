@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.5.0
+// @version      4.5.1
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.5.0';
+  const RT_VERSION='4.5.1';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2661,7 +2661,7 @@
       box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
       box.append(
         makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Send this video to RecuDownloader',()=>send()),
-        makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',()=>{const sec=document.getElementById('rt-similar');if(sec)sec.style.display=sec.style.display==='none'?'':'none';}),
+        makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',async b=>{let sec=document.getElementById('rt-similar');if(sec){sec.style.display=sec.style.display==='none'?'':'none';return;}const v=document.querySelector('a[href*="/video/"]');if(!v)return;b.textContent='Similar …';try{const html=await(await fetch(v.href)).text();const doc=new DOMParser().parseFromString(html,'text/html');const h=[...doc.querySelectorAll('h1,h2,h3,div,span')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));let src=h&&h.parentElement;if(src&&src.querySelectorAll('a[href*="/video/"]').length<2)src=src.parentElement;if(!src)return;sec=document.importNode(src,true);sec.id='rt-similar';sec.style.cssText='position:fixed;top:120px;right:10px;width:330px;max-height:calc(100vh - 140px);overflow-y:auto;z-index:9999;background:#000;padding:10px;border:1px solid #333;border-radius:10px';document.body.appendChild(sec);const seen=new Set();sec.querySelectorAll('a[href*="/video/"]').forEach(a=>{const id=(a.href.match(/\/([^/]+)\/video\//)||[])[1];if(seen.has(id)){let c=a;while(c.parentElement&&c.parentElement!==sec&&c.parentElement.querySelectorAll('a[href*="/video/"]').length===1)c=c.parentElement;c.style.display='none';}else seen.add(id);});b.textContent='Similar 👁 '+seen.size;}catch(e){b.textContent='Similar 👁';}}),
         makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
         makeBtn('recu-cam-btn','📷','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
       );
