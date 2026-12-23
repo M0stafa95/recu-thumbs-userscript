@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.7.2
+// @version      4.7.3
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.7.2';
+  const RT_VERSION='4.7.3';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2802,7 +2802,7 @@
     setInterval(mount,3000);
   })();
 
-  // Similar accounts panel + video-page cleanup (4.7.2).
+  // Similar accounts panel + video-page cleanup (4.7.3).
   // Builds its own panel; never moves the site's DOM.
   (()=>{
     if(!IS_RECU||window.top!==window.self)return;
@@ -2891,7 +2891,7 @@
       if(!document.body)return;
       if(!panel){
         panel=document.createElement('div');panel.id='rt-similar';
-        panel.style.cssText='position:fixed;overflow-y:auto;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
+        panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
       }
       if(!panel.isConnected)document.body.appendChild(panel);
       const show=open&&(!isVideo||accounts.size>0);
@@ -2930,6 +2930,8 @@
       }catch(e){state='error';}
       render();
     };
+    document.addEventListener('wheel',e=>{if(panel&&panel.contains(e.target))e.stopPropagation();},{passive:true,capture:true});
+    document.addEventListener('mousedown',e=>{if(open&&panel&&!panel.contains(e.target)&&!e.target.closest('.recu-similar-btn')){open=false;render();}},true);
     window.__rtSimilar={toggle(){
       open=!open;
       if(open&&(state==='idle'||state==='error'))return loadForList();
