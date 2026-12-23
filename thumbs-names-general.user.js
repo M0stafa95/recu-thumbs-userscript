@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.12
+// @version      4.9.13
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.12';
+  const RT_VERSION='4.9.13';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2532,13 +2532,20 @@
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
       const v=videoEl();const durSec=v&&Number.isFinite(v.duration)&&v.duration>0?v.duration:(parseTime(duration())||0);
+      // Push layout: panel docks right and page content (incl. player)
+      // shrinks into the remaining width, so the video stays fully visible
+      // and clickable while picking Start/End. No dim overlay over video.
+      const prevMargin=document.body.style.marginRight,prevTransition=document.body.style.transition;
+      const pushStyle=document.createElement('style');pushStyle.id='recu-panel-push';
+      pushStyle.textContent='body{margin-right:min(440px,42vw)!important;transition:margin-right .18s ease}video,iframe{max-width:100%!important}';
+      document.head.appendChild(pushStyle);
       const wrap=document.createElement('div');wrap.id='recu-panel';
-      wrap.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(4,6,10,.55);display:flex;justify-content:flex-end;font-family:"Segoe UI",system-ui,sans-serif';
+      wrap.style.cssText='position:fixed;top:0;right:0;bottom:0;z-index:2147483647;background:none;display:flex;justify-content:flex-end;font-family:"Segoe UI",system-ui,sans-serif;pointer-events:none';
       const card=document.createElement('div');
-      card.style.cssText='width:min(440px,94vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5)';
+      card.style.cssText='width:min(440px,42vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5);pointer-events:auto';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
-      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.12</div></div></div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.13</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
@@ -2626,11 +2633,11 @@
         if(mode!=='full'){const list=mode==='clip'?[0]:rows.map((_,i)=>i);list.forEach(i=>body.appendChild(clipRow(i)));
           if(mode==='multi'){const add=document.createElement('button');add.textContent='+ Add clip';add.style.cssText='background:none;border:0;color:#60A5FA;font-size:14px;cursor:pointer;margin-top:14px;padding:0';add.onclick=()=>{rows.push({s:'',e:''});render();};body.appendChild(add);body.appendChild(totalsEl);totals();}}
         sendBtn.textContent=mode==='multi'?'Add clips to Queue':'Add to Queue';}
-      const close=()=>{wrap.remove();document.removeEventListener('keydown',esc,true);};
+      const close=()=>{wrap.remove();pushStyle.remove();document.body.style.marginRight=prevMargin;document.body.style.transition=prevTransition;document.removeEventListener('keydown',esc,true);};
       const esc=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};
       document.addEventListener('keydown',esc,true);
       card.querySelector('#rp-x').onclick=close;
-      wrap.addEventListener('pointerdown',e=>{if(e.target===wrap)close();});
+      // No outside-click close: clicking/seeking the player must keep panel open.
       sendBtn.onclick=()=>{
         let spec='full';
         if(mode!=='full'){const list=mode==='clip'?[rows[0]]:rows.filter(r=>r.s.trim()||r.e.trim());
