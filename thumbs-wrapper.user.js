@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.5.4
+// @version      1.5.5
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
@@ -18,6 +18,7 @@
 // @connect      mediafront.net
 // @connect      mmcdn.com
 // @connect      raw.githubusercontent.com
+// @connect      127.0.0.1
 // @connect      *
 // ==/UserScript==
 
