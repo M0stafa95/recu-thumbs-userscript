@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.15
+// @version      4.9.16
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.15';
+  const RT_VERSION='4.9.16';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2545,7 +2545,7 @@
       card.style.cssText='width:min(440px,42vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5);pointer-events:auto';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
       +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
-      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.15</div></div></div>'
+      +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v4.9.16</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
@@ -2559,30 +2559,54 @@
       // retrying on media events + polling, and nudge loading (muted,
       // restored afterwards) until a frame is captured.
       (function captureThumb(){
-        const th=card.querySelector('#rp-thumb');let done=false,tries=0;
-        const show=src=>{if(done||!src||!document.body.contains(th))return false;done=true;const img=document.createElement('img');img.src=src;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);return true;};
+        const th=card.querySelector('#rp-thumb');let done=false,tempShown=false,tries=0;
+        const show=(src,final)=>{if(done||!src||!document.body.contains(th))return false;if(final)done=true;else tempShown=true;const img=document.createElement('img');img.src=src;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);return true;};
+        // Storyboard seam detection: a contact sheet's total ratio is a normal
+        // 16:9, so ratio alone never crops it. Cell boundaries are sharp
+        // discontinuities; score candidate column/row counts by seam strength
+        // vs the image baseline and crop the centre cell to one frame.
+        const detectGrid=img=>{try{
+          const W=Math.min(img.naturalWidth,640),H=Math.max(1,Math.round(img.naturalHeight*W/img.naturalWidth));
+          if(W<160||H<90)return null;
+          const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(img,0,0,W,H);
+          const d=x.getImageData(0,0,W,H).data;
+          const col=new Float64Array(W),row=new Float64Array(H);
+          for(let j=0;j<H;j++)for(let i=1;i<W;i++){const o=(j*W+i)*4,q=o-4;col[i]+=Math.abs(d[o]-d[q])+Math.abs(d[o+1]-d[q+1])+Math.abs(d[o+2]-d[q+2]);}
+          for(let j=1;j<H;j++)for(let i=0;i<W;i++){const o=(j*W+i)*4,q=o-W*4;row[j]+=Math.abs(d[o]-d[q])+Math.abs(d[o+1]-d[q+1])+Math.abs(d[o+2]-d[q+2]);}
+          const base=a=>{let t=0;for(let i=2;i<a.length-2;i++)t+=a[i];return t/Math.max(1,a.length-4)||1;};
+          const cb=base(col),rb=base(row);
+          const score=(a,n,len,b)=>{let t=0;for(let k=1;k<n;k++){const p=Math.round(k*len/n);t+=Math.max(a[p-1]||0,a[p]||0,a[p+1]||0);}return t/(n-1)/b;};
+          // Largest count whose seams are nearly as strong as the best:
+          // a 2-split seam is also a seam of the true 4-split, so plain
+          // argmax undercounts columns.
+          const pick=(a,len,b)=>{const sc=[];let best=0;for(let n=2;n<=6;n++){sc[n]=score(a,n,len,b);if(sc[n]>best)best=sc[n];}
+            if(best<2.6)return 1;let n=1;for(let k=2;k<=6;k++)if(sc[k]>=best*0.72)n=k;return n;};
+          const cols=pick(col,W,cb),rows=pick(row,H,rb);
+          if(cols===1&&rows===1)return null;
+          // A real grid has both directions; one weak direction still crops.
+          return{cols,rows};
+        }catch(e){return 'tainted';}};
+        const cropCentre=(img,g)=>{const cw=img.naturalWidth/g.cols,ch=img.naturalHeight/g.rows,c=document.createElement('canvas');c.width=320;c.height=180;c.getContext('2d').drawImage(img,cw*Math.floor(g.cols/2),ch*Math.floor(g.rows/2),cw,ch,0,0,320,180);return c.toDataURL('image/jpeg',.85);};
         // Verify a candidate actually loads (broken poster/og used to leave
         // a blank box and block every later fallback). Storyboard grids are
         // centre-cropped to one cell so the panel shows a single frame.
         const showCandidate=url=>new Promise(res=>{
-          if(done||!url)return res(false);
+          if(done||tempShown||!url)return res(false);
           let abs;try{abs=new URL(url,location.href).href;}catch(e){return res(false);}
           if(/logo|recu-og|warning/i.test(abs))return res(false);
-          const img=new Image();
-          img.onload=()=>{if(done||!img.naturalWidth)return res(false);
-            try{const ratio=img.naturalWidth/img.naturalHeight;
-              if(ratio>2.2||ratio<0.9){const cols=ratio>2.2?Math.max(2,Math.round(ratio*9/16)):1,rows=ratio<0.9?Math.max(2,Math.round(16/(9*ratio))):1;
-                const cw=img.naturalWidth/cols,ch=img.naturalHeight/rows,c=document.createElement('canvas');c.width=320;c.height=180;
-                c.getContext('2d').drawImage(img,cw*Math.floor(cols/2),ch*Math.floor(rows/2),cw,ch,0,0,320,180);
-                return res(show(c.toDataURL('image/jpeg',.85)));}}catch(e){}
-            res(show(abs));};
-          img.onerror=async()=>{ // referrer/CORS-blocked: fetch bytes via GM
+          const viaBytes=()=>{ // referrer/CORS-blocked or tainted: fetch bytes via GM
             try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
               if(!req)return res(false);
               req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;
                 if(!b||b.size<500)return res(false);
-                const fr=new FileReader();fr.onload=()=>res(show(fr.result));fr.onerror=()=>res(false);fr.readAsDataURL(b);},
+                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{const g=detectGrid(im2);res(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>res(show(fr.result,false));im2.src=fr.result;};fr.onerror=()=>res(false);fr.readAsDataURL(b);},
                 onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};
+          const img=new Image();
+          img.onload=()=>{if(done||tempShown||!img.naturalWidth)return res(false);
+            const g=detectGrid(img);
+            if(g==='tainted')return viaBytes();
+            try{return res(show(g?cropCentre(img,g):abs,false));}catch(e){return viaBytes();}};
+          img.onerror=viaBytes;
           img.src=abs;
         });
         const candidates=()=>{const out=[],seen=new Set();
@@ -2596,11 +2620,11 @@
             .sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)
             .slice(0,6).forEach(i=>push(i.currentSrc||i.src));
           return out;};
-        const fallback=async()=>{for(const u of candidates()){if(done)return;if(await showCandidate(u))return;}};
+        const fallback=async()=>{for(const u of candidates()){if(done||tempShown)return;if(await showCandidate(u))return;}};
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
             const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
-            if(sum>200)return show(c.toDataURL('image/jpeg',.85));}}catch(e){}
+            if(sum>200)return show(c.toDataURL('image/jpeg',.85),true);}}catch(e){}
           return false;};
         if(grab())return;
         fallback(); // immediate, in parallel with frame capture below
