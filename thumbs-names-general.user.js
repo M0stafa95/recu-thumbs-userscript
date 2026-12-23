@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.16
+// @version      4.9.17
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -10,12 +10,18 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @connect      recutrans.me
+// @connect      recu.me
+// @connect      camgirlfinder.net
+// @connect      mediafront.net
+// @connect      mmcdn.com
+// @connect      raw.githubusercontent.com
 // @connect      *
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.16';
+  const RT_VERSION='4.9.17';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;

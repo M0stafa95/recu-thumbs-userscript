@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (Loader)
 // @namespace    mostafa.thumbs-names
-// @version      1.5.3
+// @version      1.5.4
 // @description  Loads latest Thumbs+Names from GitHub on every page load.
 // @match        *://*/*
 // @match        file:///*
@@ -15,6 +15,8 @@
 // @connect      recutrans.me
 // @connect      recu.me
 // @connect      camgirlfinder.net
+// @connect      mediafront.net
+// @connect      mmcdn.com
 // @connect      raw.githubusercontent.com
 // @connect      *
 // ==/UserScript==
