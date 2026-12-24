@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.39
+// @version      4.9.40
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.39';
+  const RT_VERSION='4.9.40';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1377,7 +1377,7 @@
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
     const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');let t=Math.min(359999,(+d.slice(0,2))*3600+(+d.slice(2,4))*60+(+d.slice(4,6)));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};
-    const sizeText=async durSec=>{try{const urls=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8'));for(const u of urls.slice(-3)){const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;const txt=await r.text();const bws=[...txt.matchAll(/(?<![\w-])BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);if(bws.length&&durSec)return '≈ '+fmtSize(Math.max(...bws)*durSec/8);}}catch(e){}return durSec?'≈ '+fmtSize(durSec*2900000/8):'';};
+    const sizeBytes=async durSec=>{try{const urls=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8'));for(const u of urls.slice(-3)){const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;const txt=await r.text();const avgs=[...txt.matchAll(/AVERAGE-BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);const peaks=[...txt.matchAll(/(?<![\w-])BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);const bw=avgs.length?Math.max(...avgs):(peaks.length?Math.max(...peaks):0);if(bw&&durSec)return Math.round(bw*durSec/8);}}catch(e){}return 0;};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
@@ -1403,7 +1403,7 @@
       wrap.appendChild(card);document.body.appendChild(wrap);
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
-      sizeText(durSec).then(s=>{if(s)meta.textContent=fmt(durSec)+'  ·  '+s;});
+      sizeBytes(durSec).then(b=>{window.__rpSizeBytes=b||0;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b);});
       // One real frame of this video, never the storyboard grid. The player
       // often has no decoded frame at click time (poster only), so keep
       // retrying on media events + polling, and nudge loading (muted,
@@ -1532,7 +1532,7 @@
         const d=fmt(durSec);
         const a=document.createElement('a');
         const thumbUrl=(()=>{const shown=card.querySelector('#rp-thumb img');if(shown&&/^https?:/i.test(shown.src))return shown.src;if(window.__rpThumbUrl)return window.__rpThumbUrl;const vv=videoEl();if(vv&&vv.poster)return vv.poster;const m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');if(m&&m.content)return m.content;const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];try{const r=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))&&!/logo/i.test(u));if(r.length)return r[r.length-1];}catch(e){}const im=[...document.querySelectorAll('img')].filter(i=>{const b=i.getBoundingClientRect();return b.width>80&&b.height>45&&!/logo|avatar|icon/i.test(i.src||'');}).sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];return im?(im.currentSrc||im.src||''):'';})();
-        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
+        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+(window.__rpSizeBytes?'&size='+window.__rpSizeBytes:'')+'&spec='+encodeURIComponent(spec);
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
         close();toast('Sent to RecuDownloader!');
       };
