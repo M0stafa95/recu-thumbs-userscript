@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.70
+// @version      4.9.71
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.70';
+  const RT_VERSION='4.9.71';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -140,7 +140,8 @@
       +'<div id="rp-body" style="margin-top:14px"></div>'
       +'<div id="rp-err" style="color:#F87171;font-size:13px;min-height:18px;margin-top:10px"></div>'
       +'<button id="rp-send" style="width:100%;background:#2563EB;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:15px;cursor:pointer;margin-top:6px">Add to Queue</button>';
-      wrap.appendChild(card);document.body.appendChild(wrap);
+      wrap.appendChild(card);document.body.appendChild(wrap);document.querySelectorAll('.recu-down-btn').forEach(b=>b.style.visibility='hidden'); // download button never overlaps RecuDown panel
+      document.getElementById('recu-panel-hide-similar')?.remove();const hideSim=document.createElement('style');hideSim.id='recu-panel-hide-similar';hideSim.textContent='#rt-similar,.recu-similar-btn{display:none!important}';document.head.appendChild(hideSim); // Similar panel+button hidden while RecuDown panel open
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=(fmt(durSec)?fmt(durSec)+'  ·  ':'')+'Size in app card · الحجم في كارت البرنامج';
       // One real frame of this video, never the storyboard grid. The player
@@ -285,7 +286,7 @@
         if(mode!=='full'){const list=mode==='clip'?[0]:rows.map((_,i)=>i);list.forEach(i=>body.appendChild(clipRow(i)));
           if(mode==='multi'){const add=document.createElement('button');add.textContent='+ Add clip';add.style.cssText='background:none;border:0;color:#60A5FA;font-size:14px;cursor:pointer;margin-top:14px;padding:0';add.onclick=()=>{rows.push({s:'',e:''});render();};body.appendChild(add);body.appendChild(totalsEl);totals();}}
         sendBtn.textContent=mode==='multi'?'Add clips to Queue':'Add to Queue';}
-      const close=()=>{wrap.remove();pushStyle.remove();document.body.style.marginRight=prevMargin;document.body.style.transition=prevTransition;document.removeEventListener('keydown',esc,true);};
+      const close=()=>{document.querySelectorAll('.recu-down-btn').forEach(b=>b.style.visibility='');document.getElementById('recu-panel-hide-similar')?.remove();wrap.remove();window.dispatchEvent(new Event('rt-similar-layout'));pushStyle.remove();document.body.style.marginRight=prevMargin;document.body.style.transition=prevTransition;document.removeEventListener('keydown',esc,true);};
       const sitePopup=()=>[...document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"],.modal,.popup,.popover,[class*="modal"],[class*="popup"]')].some(el=>!wrap.contains(el)&&el.offsetParent!==null&&el.getBoundingClientRect().width>80&&el.getBoundingClientRect().height>40);
       const esc=e=>{if(e.key!=='Escape')return;if(sitePopup())return;e.stopPropagation();close();};
       document.addEventListener('keydown',esc,true);
@@ -506,7 +507,7 @@
       let box=document.getElementById(id);
       if(box)return box;
       box=document.createElement('div');box.id=id;
-      box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
+      box.style.cssText='position:fixed;z-index:2147483640;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
       box.append(
         makeBtn('recu-down-btn',ICON.download,'Add this video to RecuDownloader',()=>openPanel(),true),
         makeBtn('recu-similar-btn','Similar '+ICON.eye,'Similar',()=>window.__rtSimilar&&window.__rtSimilar.toggle(),false),
@@ -524,18 +525,35 @@
     let cachedAnchor=null,lastEnsure=0,ensureTimer=0,stableChecks=0,actionsObserver=null;
     function positionCamera(){
       const top=document.getElementById('recu-actions-top');
-      if(!top||!cachedAnchor||!cachedAnchor.isConnected)return false;
-      const cam=top.querySelector('.recu-cam-btn');if(!cam)return false;
+      if(!top)return false;
+      if(!cachedAnchor||!cachedAnchor.isConnected||cachedAnchor.getBoundingClientRect().width<=0)cachedAnchor=anchorEl();
+      if(!cachedAnchor)return false;
+      const cam=top.querySelector('.recu-cam-btn'),down=top.querySelector('.recu-down-btn');
+      if(!cam||!down)return false;
       const r=cachedAnchor.getBoundingClientRect();
-      if(r.width<=0)return false;
-      const left=Math.max(8,r.left+12)+'px',topPx=Math.max(8,r.top+12)+'px';
-      if(cam.style.left!==left)cam.style.left=left;
-      if(cam.style.top!==topPx)cam.style.top=topPx;
-      const down=top.querySelector('.recu-down-btn');
-      if(down){
-        const right=Math.max(8,innerWidth-r.right+12)+'px';
-        if(down.style.right!==right)down.style.right=right;
-        if(down.style.top!==topPx)down.style.top=topPx;
+      // Anchor to the *visible* part of the video only: clamped inside the
+      // viewport, hidden once the video scrolls away, so the buttons never
+      // float over page images or jitter on scroll/resize.
+      const vx0=Math.max(r.left,0),vx1=Math.min(r.right,innerWidth);
+      const vy0=Math.max(r.top,0),vy1=Math.min(r.bottom,innerHeight);
+      const visible=vx1-vx0>=160&&vy1-vy0>=90;
+      cam.style.visibility=visible?'':'hidden';
+      if(!visible){down.style.visibility='hidden';return true;}
+      const topPx=(vy0+12)+'px';
+      cam.style.left=(vx0+12)+'px';cam.style.top=topPx;
+      // Download: top-right of visible video, but never under/over the
+      // Similar panel or the RecuDown panel.
+      if(document.getElementById('recu-panel')){down.style.visibility='hidden';return true;}
+      down.style.visibility='';down.style.top=topPx;
+      const sim=document.getElementById('rt-similar');
+      const sr=sim&&sim.style.display!=='none'?sim.getBoundingClientRect():null;
+      const overlaps=sr&&sr.width>0&&vx1-12>sr.left&&vx1-56<sr.right&&vy0+12<sr.bottom&&vy0+56>sr.top;
+      if(overlaps){
+        const left=sr.left-56; // sit left of Similar, still over the video
+        if(left<vx0+12){down.style.visibility='hidden';return true;}
+        down.style.right='auto';down.style.left=left+'px';
+      }else{
+        down.style.left='auto';down.style.right=Math.max(8,innerWidth-vx1+12)+'px';
       }
       return true;
     }
@@ -555,7 +573,7 @@
         bottom=makeStack('recu-actions-bottom');
         if(bottom.dataset.rtPlaced!=='1'){
           bottom.dataset.rtPlaced='1';bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
-          bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='';
+          bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='none'; // camera only over video; Last Recent bottom-right fixed
         }
       }
       const a=(cachedAnchor&&cachedAnchor.isConnected)?cachedAnchor:anchorEl();
@@ -588,6 +606,7 @@
     };
     window.addEventListener('scroll',schedulePosition,{passive:true});
     window.addEventListener('resize',schedulePosition,{passive:true});
+    window.addEventListener('rt-similar-layout',schedulePosition); // re-anchor download when Similar opens/closes
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)ensure(true);});
     let mutationTimer=0;
     actionsObserver=new MutationObserver(records=>{
@@ -684,14 +703,14 @@
       const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
       if(false){}else{
         const h=stack?stack.getBoundingClientRect().height:120;
-        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='320px';
+        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='min(260px,calc(100vw - 48px))';
         panel.style.maxHeight=Math.max(150,innerHeight-h-60)+'px';
       }
     };
     const render=()=>{
       label();
       if(!document.body)return;
-      if(!open){if(panel)panel.style.display='none';return;}
+      if(!open){if(panel)panel.style.display='none';window.dispatchEvent(new Event('rt-similar-layout'));return;}
       if(!panel){
         panel=document.createElement('div');panel.id='rt-similar';
         panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
@@ -699,14 +718,14 @@
       if(!panel.isConnected)document.body.appendChild(panel);
       const show=open&&(!isVideo||accounts.size>0||state==='loading'||state==='error');
       panel.style.display=show?'block':'none';
-      if(!show)return;
-      place();
+      if(!show){window.dispatchEvent(new Event('rt-similar-layout'));return;}
+      place();window.dispatchEvent(new Event('rt-similar-layout'));
       const sig=state+'|'+[...accounts.values()].map(x=>x.name+x.thumb).join();
       if(sig===drawn)return;drawn=sig;
       panel.textContent='';
       if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
       const grid=document.createElement('div');
-      grid.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:8px';
+      grid.style.cssText='display:grid;grid-template-columns:1fr;gap:10px'; // one Similar card per row
       panel.appendChild(grid);
       for(const {name,thumb} of accounts.values()){
         const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';a.title=name;
