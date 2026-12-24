@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.54
+// @version      4.9.55
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.54';
+  const RT_VERSION='4.9.55';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -129,7 +129,7 @@
       const unesc=t=>String(t||'').replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/').replace(/&amp;/g,'&').replace(/\\u0026/g,'&');
       // The site's own download menu prints exact sizes per quality
       // ("Download 720p (8.6 GB)"); that beats any playlist maths.
-      const menuSize=()=>{let best=0;const scan=t=>{for(const m of String(t||'').matchAll(/(?:1080p|720p|480p|360p|full\s*hd|hd|sd)[^0-9]{0,24}([\d]+(?:[.,]\d+)?)\s*(GB|MB)/gi)){const n=parseFloat(m[1].replace(',','.'))*(/gb/i.test(m[2])?1073741824:1048576);if(n>best)best=n;}};try{scan(document.body?document.body.innerText:'');scan(unesc(document.documentElement.innerHTML));}catch(e){}return Math.round(best);};
+      const menuSize=()=>{let best=0;const scan=t=>{for(const m of String(t||'').matchAll(/(?:1080p|720p|480p|360p|full\s*hd|hd|sd)[^0-9]{0,24}([\d]+(?:[.,]\d+)?)\s*(GB|MB)/gi)){const n=parseFloat(m[1].replace(',','.'))*(/gb/i.test(m[2])?1000000000:1000000);if(n>best)best=n;}};try{scan(document.body?document.body.innerText:'');scan(unesc(document.documentElement.innerHTML));}catch(e){}return Math.round(best);};
       const discover=()=>{const found=new Set();const add=u=>{if(u&&String(u).includes('.m3u8'))found.add(String(u));};
         try{performance.getEntriesByType('resource').forEach(e=>add(e.name));}catch(e){}
         document.querySelectorAll('video,source').forEach(v=>{add(v.currentSrc||v.src);});
@@ -143,26 +143,28 @@
         // Spread samples (start/middle/end): first segments alone
         // overstate a low-bitrate file (intro runs hotter).
         const picks=[...new Set([0,Math.floor(segs.length/4),Math.floor(segs.length/2),Math.floor(3*segs.length/4),segs.length-1])].map(i=>segs[i]);
-        let bytes=0,secs=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;}}
-        return bytes&&secs?Math.round(bytes/secs*total):0;};
+        let bytes=0,secs=0,ok=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;ok++;}}
+        return ok>=3&&secs?Math.round(bytes/secs*total):0;};
       const fromPlaylist=async u=>{const txt=await get(u);if(!txt.includes('#EXTM3U'))return 0;const lines=txt.split(/\r?\n/);
         let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i);const bw=avg?+avg[1]:(peak?+peak[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(bw&&uri&&(!best||bw>best.bw))best={bw,avg:!!avg,uri:new URL(uri,u).href};}
         if(best){const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
           if(best.avg&&dur)return Math.round(best.bw*dur/8);
           // Peak BANDWIDTH alone overstates ~3x; sample real segments.
           const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return sampled;
-          return dur?Math.round(best.bw*dur/8):0;}
+          return 0;} // peak BANDWIDTH alone overstates ~3x: no size beats a wrong size
         const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
         return sampleSegs(lines,u,total>0?total:durSec);};
       try{
-        const fromMenu=menuSize();if(fromMenu)return fromMenu;
+        // Playlist (average/sampled) first: the menu scan reads the whole
+        // page and can match another video's quality size, and which
+        // quality it prints is unknown. Menu is fallback only.
         // The playlist is fetched only once the player wakes (thumb
         // capture nudges it), so a single look at panel-open found
         // nothing. Rediscover while the panel is open.
-        const tried=new Set();
+        const tried=new Map();
         for(let attempt=0;attempt<14;attempt++){
           for(const u of discover().slice(-8).reverse()){
-            if(tried.has(u))continue;tried.add(u);
+            if((tried.get(u)||0)>=3)continue;tried.set(u,(tried.get(u)||0)+1);
             const b=await fromPlaylist(u);if(b)return b;
           }
           const m2=menuSize();if(m2)return m2;
@@ -274,12 +276,12 @@
             urls.filter(u=>(vid&&u.includes(vid))||/thumb|preview|storyboard|poster|snapshot/i.test(u)).slice(0,24).forEach(push);}catch(e){}
           // This video's own images first, then the rest.
           return out.sort((a,b)=>((vid&&b.includes(vid))?1:0)-((vid&&a.includes(vid))?1:0)).slice(0,40);};
-        const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth){window.__rpThumbUrl=abs;res(true);}else res(false);};i.onerror=()=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(false);req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;if(b&&b.size>500){window.__rpThumbUrl=abs;res(true);}else res(false);},onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};i.src=abs;});
-        let fbBusy=false,fbTries=0;const fallback=async()=>{if(fbBusy||done||tempShown)return;fbBusy=true;try{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}}finally{fbBusy=false;}
+        const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth>=80&&i.naturalHeight>=45){window.__rpThumbUrl=abs;res(true);}else res(false);};i.onerror=()=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(false);req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;if(b&&b.size>500){window.__rpThumbUrl=abs;res(true);}else res(false);},onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};i.src=abs;});
+        let fbBusy=false,fbTries=0;const fallback=async()=>{if(fbBusy)return;fbBusy=true;try{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}}finally{fbBusy=false;}
           // Poster/resources often appear only after the player wakes: keep
           // retrying while the panel is open instead of one shot at click.
-          if(!done&&!tempShown&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
-        window.__rpThumbRegister=()=>window.__rpThumbUrl?Promise.resolve(window.__rpThumbUrl):fallback().then(()=>window.__rpThumbUrl||'');
+          if(!window.__rpThumbUrl&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
+        window.__rpThumbRegister=async()=>{if(window.__rpThumbUrl)return window.__rpThumbUrl;fallback();for(let i=0;i<30&&!window.__rpThumbUrl;i++)await new Promise(r=>setTimeout(r,100));return window.__rpThumbUrl||'';};
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
             const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
