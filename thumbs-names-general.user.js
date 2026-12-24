@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.86
+// @version      4.9.87
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.86';
+  const RT_VERSION='4.9.87';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1900,7 +1900,13 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       drawn='';render();
     };
     document.addEventListener('wheel',e=>{if(panel&&panel.contains(e.target))e.stopPropagation();},{passive:true,capture:true});
-    // Auto-show stays open on outside click (Play etc.); Similar button toggles it.
+    // Outside click hides Similar; button toggles it, panel clicks stay open.
+    document.addEventListener('pointerdown',e=>{
+      if(!open||!panel||!panel.isConnected)return;
+      const t=e.target;
+      if(panel.contains(t)||(t&&t.closest&&t.closest('.recu-similar-btn')))return;
+      open=false;render();
+    },true);
     window.__rtSimilar={toggle(){
       open=!open;
       if(open&&(state==='idle'||state==='error'))return loadForList();
