@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.69
+// @version      4.9.70
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.69';
+  const RT_VERSION='4.9.70';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -485,9 +485,17 @@
         toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة'));
       }catch(e){toast('مقدرتش ألقط الفريم — فتحت البحث');goSearch();}
     }
-    function makeBtn(cls,text,bg,title,action){
-      const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;b.title=title;
-      b.style.cssText='position:static;display:block;padding:8px 14px;border:0;border-radius:999px;background:'+bg+';color:#fff;font:600 13px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:auto;touch-action:manipulation;user-select:none';
+    const ICON={
+      download:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/><path d="M4 19h16"/></svg>',
+      camera:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg>',
+      history:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5.5A8.5 8.5 0 1 1 3.6 13"/><path d="M3.5 4v5h5"/><path d="M12 8v4.5l3 1.8"/></svg>',
+      eye:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>'
+    };
+    function makeBtn(cls,html,title,action,iconOnly){
+      const b=document.createElement('button');b.type='button';b.className=cls;b.innerHTML=html;b.title=title;b.setAttribute('aria-label',title);
+      b.style.cssText='position:static;display:inline-flex;align-items:center;justify-content:center;gap:7px;'
+        +(iconOnly?'width:44px;height:44px;padding:0;':'padding:9px 16px;')
+        +'border:1px solid #ffb066;border-radius:999px;background:linear-gradient(180deg,#ffa63d,#ff7a00);color:#241100;font:700 13px system-ui;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);pointer-events:auto;touch-action:manipulation;user-select:none';
       let lastFire=0;
       const fire=e=>{e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();const now=Date.now();if(now-lastFire<600)return;lastFire=now;action(b,e);};
       b.addEventListener('pointerdown',fire,true);
@@ -500,10 +508,10 @@
       box=document.createElement('div');box.id=id;
       box.style.cssText='position:fixed;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none';
       box.append(
-        makeBtn('recu-down-btn','⬇ RecuDown','#1f6feb','Add this video to RecuDownloader',()=>openPanel()),
-        makeBtn('recu-similar-btn','Similar 👁','#f60','Similar',()=>window.__rtSimilar&&window.__rtSimilar.toggle()),
-        makeBtn('recu-last-btn','⏭ Last Recent','#dc2626','Go to last page of Recent recordings',b=>goLast(b)),
-        makeBtn('recu-cam-btn','📷','#16a34a','Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey))
+        makeBtn('recu-down-btn',ICON.download,'Add this video to RecuDownloader',()=>openPanel(),true),
+        makeBtn('recu-similar-btn','Similar '+ICON.eye,'Similar',()=>window.__rtSimilar&&window.__rtSimilar.toggle(),false),
+        makeBtn('recu-last-btn',ICON.history,'Go to last page of Recent recordings',b=>goLast(b),true),
+        makeBtn('recu-cam-btn',ICON.camera,'Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey),true)
       );
       document.body.appendChild(box);return box;
     }
@@ -523,6 +531,12 @@
       const left=Math.max(8,r.left+12)+'px',topPx=Math.max(8,r.top+12)+'px';
       if(cam.style.left!==left)cam.style.left=left;
       if(cam.style.top!==topPx)cam.style.top=topPx;
+      const down=top.querySelector('.recu-down-btn');
+      if(down){
+        const right=Math.max(8,innerWidth-r.right+12)+'px';
+        if(down.style.right!==right)down.style.right=right;
+        if(down.style.top!==topPx)down.style.top=topPx;
+      }
       return true;
     }
     function ensure(force){
@@ -550,7 +564,10 @@
         top=makeStack('recu-actions-top');
         if(top.dataset.rtPlaced!=='1'){
           top.dataset.rtPlaced='1';top.style.top='auto';top.style.bottom='24px';top.style.right='24px';top.style.display='flex';
-          const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.fontSize='22px';cam.style.padding='6px 10px';
+          // Style 2 positions: camera fixed top-left over video, download
+          // top-right over video; Similar + Last Recent stay bottom-right.
+          const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';
+          const down=top.querySelector('.recu-down-btn');down.style.position='fixed';down.style.left='auto';
         }
         positionCamera();
         stableChecks++;
@@ -659,8 +676,9 @@
 
     const btns=()=>document.querySelectorAll('.recu-similar-btn');
     const label=()=>{
-      const t='Similar 👁'+(state==='loading'?' …':state==='ready'&&accounts.size?' '+accounts.size:'');
-      btns().forEach(b=>{if(b.textContent!==t)b.textContent=t;});
+      const suffix=state==='loading'?' …':state==='ready'&&accounts.size?' '+accounts.size:'';
+      const t='Similar <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>'+suffix;
+      btns().forEach(b=>{if(b.innerHTML!==t)b.innerHTML=t;});
     };
     const place=()=>{
       const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
