@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.68
+// @version      4.9.69
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.68';
+  const RT_VERSION='4.9.69';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -594,13 +594,20 @@
     if(!IS_RECU||window.top!==window.self)return;
     const isVideo=/\/video\/[^/]+/.test(location.pathname);
     const parts=location.pathname.split('/').filter(Boolean);
+    // Performer videos list pages (Recent/Viewed/Liked/Bookmarked tabs,
+    // e.g. /performer/<name>/likes) auto-show Similar too, same safe
+    // delayed/spaced fetch as the play page. Not /similar itself, not
+    // the performers index.
+    const isPerformerList=!isVideo&&parts[0]==='performer'&&!!parts[1]&&
+      (parts.length===2||/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i.test(parts[2]||''));
+    const autoShow=isVideo||isPerformerList;
     const current=(parts[0]==='performer'?parts[1]:(parts[1]==='video'?parts[0]:''))||'';
     if(!current)return;
     const dec=v=>{try{return decodeURIComponent(v);}catch(e){return v;}};
     const me=dec(current).toLowerCase();
     const accounts=new Map(); // lowercase name -> {name,thumb}
     const fetched=new Set();
-    let state='idle', open=isVideo, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0; // auto-show on video pages, fetch delayed+spaced below
+    let state='idle', open=autoShow, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0; // auto-show on video + performer list pages, fetch delayed+spaced below
 
     const vidName=a=>{
       let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
@@ -659,7 +666,7 @@
       const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
       if(false){}else{
         const h=stack?stack.getBoundingClientRect().height:120;
-        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='300px';
+        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='320px';
         panel.style.maxHeight=Math.max(150,innerHeight-h-60)+'px';
       }
     };
@@ -680,9 +687,12 @@
       if(sig===drawn)return;drawn=sig;
       panel.textContent='';
       if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
+      const grid=document.createElement('div');
+      grid.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:8px';
+      panel.appendChild(grid);
       for(const {name,thumb} of accounts.values()){
-        const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';
-        a.style.cssText='display:block;color:#ff8c00;text-align:center;text-decoration:none;margin-bottom:8px';
+        const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';a.title=name;
+        a.style.cssText='display:block;min-width:0;color:#ff8c00;text-align:center;text-decoration:none';
         if(thumb){
           const w=document.createElement('div');w.style.cssText='position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#111';
           const im=document.createElement('img');im.alt=name;im.loading='lazy';
@@ -690,7 +700,9 @@
           im.onload=()=>{if(im.naturalWidth<640){im.style.width=im.style.height='100%';}};
           im.onerror=()=>w.remove();im.src=thumb;w.appendChild(im);a.appendChild(w);
         }
-        const s=document.createElement('span');s.textContent=name;a.appendChild(s);panel.appendChild(a);
+        const s=document.createElement('span');s.textContent=name;
+        s.style.cssText='display:block;font-size:13px;font-weight:600;line-height:1.35;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        a.appendChild(s);grid.appendChild(a);
       }
     };
     const dialogVisible=()=>[...document.querySelectorAll('[role=dialog],dialog')].some(el=>el.offsetParent!==null&&/refresh the page|inactiv/i.test(el.textContent||''));
@@ -742,7 +754,7 @@
       if(open&&(state==='idle'||state==='error'))return loadForList();
       render();
     }};
-    if(isVideo){ // auto-show as before: panel now, fetch after player settles
+    if(autoShow){ // auto-show as before: panel now, fetch after page settles
       if(cacheLoad())state='ready';
       render();document.addEventListener('DOMContentLoaded',render);[500,1500].forEach(ms=>setTimeout(render,ms));
       if(state!=='ready')setTimeout(()=>{if(open&&!document.hidden&&!dialogVisible())loadForList();},2500);
