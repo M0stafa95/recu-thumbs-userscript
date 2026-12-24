@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.29
+// @version      4.9.30
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.29';
+  const RT_VERSION='4.9.30';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1988,45 +1988,60 @@
             // kept only as a last resort so cards never regress to no-thumb.
             const analyzeCardImg=(img)=>{
               try{
-                const W=160,H=90,c=document.createElement('canvas');c.width=W;c.height=H;
+                const W=320,H=180,c=document.createElement('canvas');c.width=W;c.height=H;
                 const ctx=c.getContext('2d');ctx.drawImage(img,0,0,W,H);
                 const d=ctx.getImageData(0,0,W,H).data;
                 const stats=(x0,y0,x1,y1)=>{
-                  let n=0,sum=0,sum2=0,detail=0,dn=0,dark=0,white=0,skin=0;
+                  let n=0,sum=0,sum2=0,detail=0,dn=0,detailV=0,dvn=0,edges=0,dark=0,white=0,skin=0;
+                  const hues=new Set();
                   for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
                     const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2],lum=(r+g+b)/3;
                     n++;sum+=lum;sum2+=lum*lum;
-                    if(lum<25)dark++; if(r>240&&g>240&&b>240)white++;
+                    if(lum<28)dark++; if(r>238&&g>238&&b>238)white++;
                     if(r>95&&g>40&&b>20&&r>g&&r>b&&r-b>15&&r-b<120)skin++;
-                    if(x+2<x1){const j=(y*W+x+2)*4;detail+=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);dn++;}
+                    const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+                    if(mx-mn>28)hues.add(((r===mx?(g-b)/(mx-mn):g===mx?2+(b-r)/(mx-mn):4+(r-g)/(mx-mn))+6)%6*2|0);
+                    if(x+2<x1){const j=(y*W+x+2)*4,df=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);detail+=df;dn++;if(df>18)edges++;}
+                    if(y+2<y1){const j=((y+2)*W+x)*4,df=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);detailV+=df;dvn++;if(df>18)edges++;}
                   }
                   const avg=sum/n,sd=Math.sqrt(Math.max(0,sum2/n-avg*avg));
-                  return {avg,sd,detail:dn?detail/dn:0,dark:dark/n,white:white/n,skin:skin/n};
+                  return {avg,sd,detail:dn?detail/dn:0,detailV:dvn?detailV/dvn:0,edge:edges/Math.max(1,dn+dvn),hues:hues.size,dark:dark/n,white:white/n,skin:skin/n};
                 };
-                const scoreTile=(t,col,row)=>{
-                  if(t.avg<28||t.avg>225||t.dark>0.55||t.white>0.5||t.detail<6||t.skin>0.55)return -1;
-                  let sc=t.detail*2+t.sd-Math.abs(t.avg-115)*0.15-t.dark*40-t.white*40-t.skin*35;
-                  if(t.skin>=0.08&&t.skin<=0.4)sc+=15; else if(t.skin<0.02)sc-=12; // empty room
+                // Hard rejects: the old score let sd/detail outweigh every
+                // penalty, so blank gradients (sd from the gradient itself),
+                // empty rooms (furniture detail), black side bars (-30) and
+                // wide close crops (skin up to 55%) all passed score>10.
+                const scoreTile=(t,col,row,extra)=>{
+                  if(t.avg<30||t.avg>222||t.dark>0.5||t.white>0.45)return -1;
+                  if(t.detail<7||t.detailV<7||t.edge<0.045||t.hues<3)return -1; // blank/flat gradient
+                  if(t.skin<0.03)return -1; // empty room: no person
+                  if(t.skin>0.38||(extra&&extra.skinCentre>0.55))return -1; // too-close crop
+                  if(extra&&(extra.side>0.55||extra.topBot>0.55))return -1; // black bars
+                  let sc=Math.min(t.detail,26)*2+Math.min(t.detailV,26)+Math.min(t.sd,55)*0.6-Math.abs(t.avg-115)*0.12-t.dark*35-t.white*35;
+                  sc+=t.skin>=0.06&&t.skin<=0.3?18:-Math.abs(t.skin-0.16)*45;
                   if(col>0&&col<3&&row>0&&row<3)sc+=8; else if((col===0||col===3)&&(row===0||row===3))sc-=6;
                   return sc;
                 };
+                const extraOf=(x0,y0,x1,y1)=>{
+                  const w=x1-x0,h=y1-y0;
+                  return {
+                    side:(stats(x0,y0,x0+Math.max(4,w*0.14|0),y1).dark+stats(x1-Math.max(4,w*0.14|0),y0,x1,y1).dark)/2,
+                    topBot:(stats(x0,y0,x1,y0+Math.max(4,h*0.14|0)).dark+stats(x0,y1-Math.max(4,h*0.14|0),x1,y1).dark)/2,
+                    skinCentre:stats(x0+w*0.3|0,y0+h*0.25|0,x0+w*0.7|0,y0+h*0.75|0).skin
+                  };
+                };
                 if(img.naturalWidth<640||img.naturalHeight/img.naturalWidth>0.85){
-                  const t=stats(0,0,W,H),sc=scoreTile(t,1,1);
-                  return {single:true,score:sc,quality:sc>10};
+                  const t=stats(0,0,W,H),sc=scoreTile(t,1,1,extraOf(0,0,W,H));
+                  return {single:true,score:sc,quality:sc>35};
                 }
                 let best=null;
                 for(let row=0;row<4;row++)for(let col=0;col<4;col++){
-                  const x0=col*40,y0=row*22,x1=x0+40,y1=row===3?H:y0+22;
-                  const t=stats(x0,y0,x1,y1);
-                  let sc=scoreTile(t,col,row);
-                  if(sc>=0){ // portrait content with black side bars inside tile
-                    const side=(stats(x0,y0,x0+6,y1).dark+stats(x1-6,y0,x1,y1).dark)/2;
-                    if(side>0.7)sc-=30;
-                  }
+                  const x0=col*80,y0=row*45,x1=x0+80,y1=y0+45;
+                  const sc=scoreTile(stats(x0,y0,x1,y1),col,row,extraOf(x0,y0,x1,y1));
                   if(!best||sc>best.score)best={col,row,score:sc};
                 }
-                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>10};
-              }catch(e){return null;} // tainted canvas: caller uses centre tile
+                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>35};
+              }catch(e){return null;} // tainted: caller fetches bytes, never auto-accepts
             };
             const loadCardImg=(src,cors)=>new Promise((resolve)=>{
               const img=document.createElement('img');
@@ -2038,13 +2053,31 @@
               img.onerror=()=>{clearTimeout(to);resolve(null);};
               img.src=src;
             });
+            // Bytes via GM give a same-origin blob the canvas can read, so
+            // tile scoring actually runs instead of being bypassed.
+            const loadCardBytes=(src)=>new Promise((resolve)=>{
+              try{
+                const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
+                if(!req)return resolve(null);
+                req({method:'GET',url:src,responseType:'blob',timeout:8000,
+                  onload:r=>{let b=r&&r.response;
+                    if(b&&!(b instanceof Blob)&&b.byteLength)b=new Blob([b]);
+                    if(!b||b.size<500)return resolve(null);
+                    const u=URL.createObjectURL(b);
+                    loadCardImg(u,false).then(img=>{if(!img)URL.revokeObjectURL(u);resolve(img);});},
+                  onerror:()=>resolve(null),ontimeout:()=>resolve(null)});
+              }catch(e){resolve(null);}
+            });
             let loaded=false,fallback=null;
             for(const src of candidates){
               let img=await loadCardImg(src,true);
               let pick=img?analyzeCardImg(img):null;
+              if(!pick){const bimg=await loadCardBytes(src);if(bimg){img=bimg;pick=analyzeCardImg(img);}}
               if(!img){img=await loadCardImg(src,false);pick=img?analyzeCardImg(img):null;}
               if(!img)continue;
-              if(!pick)pick=img.naturalWidth<640?{single:true,score:0,quality:true}:{single:false,col:1,row:1,score:0,quality:true};
+              // Unanalyzable (tainted) is never quality: it may only serve as
+              // last-resort fallback after every scored candidate failed.
+              if(!pick)pick=img.naturalWidth<640?{single:true,score:-2,quality:false}:{single:false,col:1,row:1,score:-2,quality:false};
               const show=()=>{
                 if(pick.single){img.classList.add('rt-single');img.style.objectPosition='center 30%';}
                 else{img.style.left=(-pick.col*100)+'%';img.style.top=(-pick.row*100)+'%';}
