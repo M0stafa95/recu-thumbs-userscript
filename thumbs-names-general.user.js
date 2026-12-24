@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.60
+// @version      4.9.61
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.60';
+  const RT_VERSION='4.9.61';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -743,7 +743,11 @@
 
   const CACHE_KEY = 'performer-info-cache-v11' // v11: drop false empty/solid thumbs; most-viewed source; // v10: drop v9 false noRecordings/failed thumbs (black cards with videos)
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
-  const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
+  const IS_FIREFOX = /Firefox\//.test(navigator.userAgent || '');
+  // Firefox private = cold cache + no warm cookies: 8 card workers plus a
+  // 16-wide filter queue stormed the site (rate-limit/protection), fetches
+  // timed out and cards stuck on loading/solid placeholders (2026-12-24).
+  const CONCURRENCY = IS_FIREFOX ? 3 : 8;
 
   // === PURE START ===
   function normalizeSexValue(v) {
@@ -884,10 +888,38 @@
   }
   function filterKeep(sex){ return sex==='female'||sex==='couple'||sex==='unknown'||!sex; }
   function isSolidImage(stddev){ return stddev<8; }
+  function concurrencyFor(ua){ return /Firefox\//.test(String(ua||'')) ? {cards:3,filter:4} : {cards:8,filter:16}; }
+  function filterBadgeText(enabled,shown,hidden,version){
+    return 'Female+Couple: '+(enabled?'ON':'OFF')+' \u2022 shown '+shown+' \u2022 hidden '+hidden+' \u2022 v'+version;
+  }
+  function cacheBustUrl(url,token){
+    const u=String(url||''); if(!u||!token) return u;
+    return u+(u.includes('?')?'&':'?')+'rt_retry='+encodeURIComponent(token);
+  }
+  // Canvas verdict. tainted (cross-origin, no CORS) means solid/black
+  // placeholders CANNOT be detected: never accept blindly (Firefox private
+  // showed solid red-brown cards this way); caller retries alternate thumb
+  // via GM blob fetch, whose canvas is readable.
+  function thumbVerdict(st){
+    if(!st || st.tainted) return 'unverified';
+    if(st.logoWhite || st.solid || st.black) return 'reject';
+    if(st.width>=80 && st.height>=45) return 'accept';
+    return 'reject';
+  }
+  function cardOutcome(attempts){ // hard timeout path: empty only if confirmed
+    if(attempts && attempts.confirmedEmpty) return 'empty';
+    if(attempts && attempts.loaded) return 'thumb';
+    return 'no-thumb';
+  }
   // === PURE END ===
 
+  // Storage fallback: Firefox private / strict settings can throw on
+  // localStorage; keep cache + filter flag in memory for the session.
+  const memoryStore = new Map();
+  function storeGet(k){ try { const v=localStorage.getItem(k); return v==null?(memoryStore.get(k)??null):v; } catch(e){ return memoryStore.get(k)??null; } }
+  function storeSet(k,v){ try { localStorage.setItem(k,v); memoryStore.delete(k); } catch(e){ memoryStore.set(k,v); } }
   let cacheObj = (() => {
-    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); }
+    try { return JSON.parse(storeGet(CACHE_KEY) || '{}'); }
     catch (e) { return {}; }
   })();
   let cacheTimer = null;
@@ -902,14 +934,14 @@
           names.sort((a, b) => (cacheObj[a].ts || 0) - (cacheObj[b].ts || 0));
           for (const n of names.slice(0, names.length - 3000)) delete cacheObj[n];
         }
-        localStorage.setItem(CACHE_KEY, JSON.stringify(cacheObj));
+        storeSet(CACHE_KEY, JSON.stringify(cacheObj));
       } catch (e) {}
     }, 400);
   }
 
   // Seed sex values cached by the old separate filter script (v1 cache).
   try {
-    const oldSex = Object.assign({}, JSON.parse(localStorage.getItem('performer-info-cache-v1') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v3') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v5') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v6') || '{}'));
+    const oldSex = Object.assign({}, JSON.parse(storeGet('performer-info-cache-v1') || '{}'), JSON.parse(storeGet('performer-info-cache-v3') || '{}'), JSON.parse(storeGet('performer-info-cache-v5') || '{}'), JSON.parse(storeGet('performer-info-cache-v6') || '{}'));
     for (const [n, v] of Object.entries(oldSex)) {
       if (!v || typeof v !== 'object') continue;
       if (!cacheObj[n] && !v.noRecordings) cacheObj[n] = Object.assign({}, v);
@@ -1018,10 +1050,11 @@
   }
   async function fetchDoc(url) {
     let lastErr;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    const maxAttempts = IS_FIREFOX ? 2 : 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const ctrl = new AbortController();
-        const to = setTimeout(() => ctrl.abort(), 12000);
+        const to = setTimeout(() => ctrl.abort(), IS_FIREFOX ? 8000 : 12000);
         const res = await fetch(url, { credentials: 'same-origin', signal: ctrl.signal });
         clearTimeout(to);
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1030,7 +1063,7 @@
         return { html, doc: new DOMParser().parseFromString(html, 'text/html') };
       } catch (e) {
         lastErr = e;
-        if (attempt < 2) await sleep(700 * 2 ** attempt + Math.random() * 400);
+        if (attempt < maxAttempts - 1) await sleep(700 * 2 ** attempt + Math.random() * 400);
       }
     }
     throw lastErr;
@@ -1106,7 +1139,7 @@
         // cards silently used main-page (recent/liked) thumbs.
         const pages = [];
         const fetchKind = async (kind, url) => {
-          try { const d = await fetchDoc(url); const an = analyzePage(d.doc, d.html, name);
+          try { const d = await fetchDoc(force ? cacheBustUrl(url, Date.now()) : url); const an = analyzePage(d.doc, d.html, name);
             pages.push({ kind, ok: true, an, text: an.text, html: d.html }); return d; }
           catch (e) { pages.push({ kind, ok: false, an: { thumbs: [], hasRecordings: false, noRecText: false, text: '' }, text: '' }); return null; }
         };
@@ -1117,7 +1150,7 @@
         let sex = main ? parseSex(main.html) : 'unknown';
         if (!chooseThumbPages(pages).length) await fetchKind('likes', base + '/likes');
         if (!chooseThumbPages(pages).length && !isConfirmedEmpty(pages, name)) {
-          for (const v of nameVariants(name, href)) {
+          for (const v of nameVariants(name, href).slice(0, IS_FIREFOX ? 2 : 99)) {
             const vbase = location.origin + '/performer/' + encodeURIComponent(v);
             if (vbase === base) continue;
             await fetchKind('views', vbase + '/views');
@@ -1346,64 +1379,98 @@
     update();
 
     const gen = generation;
-    // Rounds: failed cards are requeued (force refetch) up to 2 more times
-    // with backoff and shrinking concurrency; "no thumb" only at the end.
+    // Rounds: failed cards retry ONCE (force refetch, cache-busted thumbs,
+    // lower concurrency), then resolve 'no thumb'; الحساب فاضي only when
+    // empty is confirmed in getInfo, never on timeout/failure.
+
+    // Thumb candidate loader. Cross-origin <img> taints the canvas, so
+    // solid/black placeholder detection silently failed and solid cards
+    // were accepted (Firefox private, 2026-12-24). Fetch via
+    // GM_xmlhttpRequest blob first: blob canvas is readable, verdict real.
+    function analyzeThumb(img){
+      try{
+        const c=document.createElement('canvas'); c.width=32; c.height=18;
+        const ctx=c.getContext('2d');
+        const grid=img.naturalWidth>=640;
+        ctx.drawImage(img,0,0,grid?img.naturalWidth/4:img.naturalWidth,grid?img.naturalHeight/4:img.naturalHeight,0,0,32,18);
+        const d=ctx.getImageData(0,0,32,18).data;
+        let sum=0,dark=0,white=0,mean=0,cnt=0;
+        for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;sum+=d[i]+d[i+1]+d[i+2];mean+=g;cnt++;
+          if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
+        mean/=cnt; let varr=0;
+        for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;varr+=(g-mean)*(g-mean);}
+        const avgSum=sum/cnt;
+        return {tainted:false,width:img.naturalWidth,height:img.naturalHeight,avgSum,
+          black:avgSum<24||dark/cnt>0.55,logoWhite:white/cnt>0.82,
+          solid:isSolidImage(Math.sqrt(varr/cnt))};
+      }catch(e){ return {tainted:true,width:img.naturalWidth,height:img.naturalHeight}; }
+    }
+    function loadImgEl(src,opts){
+      return new Promise((resolve)=>{
+        const img=document.createElement('img');
+        if(opts&&opts.crossOrigin)img.crossOrigin='anonymous';
+        if(opts&&opts.referrerPolicy)img.referrerPolicy=opts.referrerPolicy;
+        const to=setTimeout(()=>resolve(null),IS_FIREFOX?3500:6000);
+        img.onload=()=>{clearTimeout(to);resolve(img);};
+        img.onerror=()=>{clearTimeout(to);resolve(null);};
+        img.src=src;
+      });
+    }
+    async function tryThumbCandidate(src,name){
+      const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
+      if(gm){
+        const blob=await new Promise((resolve)=>{
+          try{gm({method:'GET',url:src,responseType:'blob',timeout:IS_FIREFOX?5000:6000,
+            onload:r=>resolve(r&&r.response&&r.response.size>500?r.response:null),
+            onerror:()=>resolve(null),ontimeout:()=>resolve(null)});}catch(e){resolve(null);}
+        });
+        if(blob){
+          const objUrl=URL.createObjectURL(blob);
+          const img=await loadImgEl(objUrl,{});
+          if(img){img.alt=displayName(name);const st=analyzeThumb(img);
+            const verdict=thumbVerdict(st);
+            if(verdict!=='accept'&&!(st.avgSum>=12&&!st.solid&&!st.logoWhite&&!st.black))URL.revokeObjectURL(objUrl);
+            return {status:verdict,img,stats:st};}
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+      // Direct fallback: CORS-clean load gives a readable canvas; a tainted
+      // load is 'unverified' and never shown (solid placeholder risk).
+      let img=await loadImgEl(src,{crossOrigin:true,referrerPolicy:'strict-origin-when-cross-origin'});
+      if(!img)img=await loadImgEl(src,{referrerPolicy:'no-referrer'});
+      if(!img)return {status:'err',img:null,stats:null};
+      img.alt=displayName(name);
+      const st=analyzeThumb(img);
+      return {status:thumbVerdict(st),img,stats:st};
+    }
     async function processRound(items, round) {
       const retry = [];
       const queue = [...items];
-      const conc = round === 0 ? CONCURRENCY : round === 1 ? 2 : 1;
+      const conc = round === 0 ? CONCURRENCY : 2;
       async function worker() {
         while (queue.length) {
           if (gen !== generation) return; // AJAX moved on; abandon stale page
           const { name, href } = queue.shift();
           const card = cards.get(name);
           const box = card.querySelector('.rt-thumb');
+          const deadline = Date.now() + (round === 0 ? 30000 : 20000); // hard: loading always resolves
           try {
-            const info = await Promise.race([getInfo(name, href, round > 0), sleep(25000).then(() => { throw new Error('card timeout'); })]);
+            const info = await Promise.race([getInfo(name, href, round > 0), sleep(Math.max(1000, deadline - Date.now())).then(() => { throw new Error('card timeout'); })]);
             if (gen !== generation) return;
             card.dataset.sex = info.sex || 'unknown';
             if (info.noRecordings) { box.textContent = 'الحساب فاضي'; box.style.background='#000'; box.style.color='#fff'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
-            const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
+            const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean).slice(0, IS_FIREFOX ? 6 : 16);
             let loaded = false;
-            let lastResort = null; // loaded but rejected (dark/small): better than black card when videos exist
+            let lastResort = null; // dark-but-real: better than no thumb when videos exist
             for (const src of candidates) {
-             for (const refPol of ['strict-origin-when-cross-origin','no-referrer']) {
-              loaded = await new Promise((resolve) => {
-                const img = document.createElement('img');
-                img.alt = displayName(name);
-                img.referrerPolicy = refPol;
-                const to = setTimeout(() => resolve('err'), 6000);
-                img.onload = () => {
-                  clearTimeout(to);
-                  // Reject near-black placeholder/contact-sheet frames.
-                  let black = false; let logoWhite = false; let avgSum = 999;
-                  try {
-                    const c = document.createElement('canvas'); c.width = 32; c.height = 18;
-                    const ctx = c.getContext('2d');
-                    const grid = img.naturalWidth >= 640; // contact sheet: judge first frame only
-                    ctx.drawImage(img, 0, 0, grid ? img.naturalWidth/4 : img.naturalWidth, grid ? img.naturalHeight/4 : img.naturalHeight, 0, 0, 32, 18);
-                    const d = ctx.getImageData(0, 0, 32, 18).data;
-                    let sum = 0; for (let i = 0; i < d.length; i += 16) sum += d[i] + d[i+1] + d[i+2];
-                    avgSum = sum / (d.length / 16); black = avgSum < 24;
-                    let dark=0;for(let i=0;i<d.length;i+=16){if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++;}
-                    if(dark/(d.length/16)>0.55) black=true; // site logo on black = placeholder, not a video thumb
-                    let white=0,total=0; for(let i=0;i<d.length;i+=16){total++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
-                    if(total&&white/total>0.82){ black=true; logoWhite=true; } // Chaturbate logo on white = placeholder
-                    let mean=0,cnt=0; for(let i=0;i<d.length;i+=16){mean+=(d[i]+d[i+1]+d[i+2])/3;cnt++;}
-                    mean/=cnt; let varr=0; for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;varr+=(g-mean)*(g-mean);}
-                    if(isSolidImage(Math.sqrt(varr/cnt))) black=true; // solid brown/black placeholder frame
-                  } catch (e) {}
-                  if (!black && img.naturalWidth >= 80 && img.naturalHeight >= 45) {
-                    if (img.naturalWidth < 640) img.classList.add('rt-single');
-                    box.textContent = ''; box.appendChild(img); resolve(true);
-                  } else { if (!lastResort && !logoWhite && !black && avgSum >= 12 && img.naturalWidth >= 40 && img.naturalHeight >= 22) lastResort = img; resolve(false); }
-                };
-                img.onerror = () => { clearTimeout(to); resolve('err'); };
-                img.src = src;
-              });
-              if (loaded !== 'err') break; // loaded (accepted or rejected): no-referrer retry only on load error
-             }
-              if (loaded === true) break;
+              if (Date.now() > deadline) break; // hard timeout -> retry once / no thumb
+              const res = await tryThumbCandidate(round > 0 ? cacheBustUrl(src, Date.now()) : src, name);
+              if (res.status === 'accept') {
+                if (res.img.naturalWidth < 640) res.img.classList.add('rt-single');
+                box.textContent = ''; box.appendChild(res.img); loaded = true; break;
+              }
+              // solid/black/logo/unverified: retry alternate thumb, never show it
+              if (res.status === 'reject' && !lastResort && res.stats && !res.stats.logoWhite && !res.stats.solid && !res.stats.black && res.stats.avgSum >= 12 && res.img.naturalWidth >= 40 && res.img.naturalHeight >= 22) lastResort = res.img;
             }
             if (!loaded && lastResort) { if (lastResort.naturalWidth < 640) lastResort.classList.add('rt-single'); box.textContent=''; box.appendChild(lastResort); loaded = true; }
             if (!loaded) throw new Error('all thumb candidates failed');
@@ -1412,7 +1479,7 @@
             if (gen !== generation) return;
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
-            if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
+            if (round < 1) { box.textContent = 'retry…'; retry.push({ name, href }); }
             else { box.textContent = 'no thumb'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
           }
           update();
@@ -1423,19 +1490,19 @@
     }
     (async () => {
       let items = links;
-      for (let round = 0; round < 3 && items.length; round++) {
-        if (round) await sleep(round === 1 ? 2000 : 5000);
+      for (let round = 0; round < 2 && items.length; round++) {
+        if (round) await sleep(2000);
         if (gen !== generation) return;
         items = await processRound(items, round);
       }
       update();
     })();
-    // Finalize any card stuck checking (hung fetch/image): after 20s mark done.
+    // Finalize any card stuck checking (hung fetch/image): backstop after both rounds.
     setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
       if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
         if(card.dataset.sex==='pending')card.dataset.sex='unknown';
         const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent))b.textContent='no thumb'; } }
-      if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },45000);
+      if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },60000);
     return true;
   }
 
@@ -1513,7 +1580,7 @@
 
 
   // ===== Female + Couple filter (merged, shared fetch/cache) =====
-  const FILTER_CONCURRENCY = 16;
+  const FILTER_CONCURRENCY = IS_FIREFOX ? 4 : 16;
   const KEEP = new Set(['female', 'couple']);
   const PROFILE_SEG = /^(performers?|models?|profiles?|users?|channels?|girls?|camgirls?|members?)$/i;
 
@@ -1555,7 +1622,7 @@
   // === PURE END ===
 
   let enabled = true;
-  try { enabled = localStorage.getItem('fc-filter-enabled-v2') !== '0'; } catch (e) {}
+  try { enabled = storeGet('fc-filter-enabled-v2') !== '0'; } catch (e) {}
 
   // Persistent cache across pages: loaded once, kept in memory, written debounced.
   // Merged: sex comes from the SAME profile fetch as the thumbnail
@@ -1671,7 +1738,7 @@
     ].join(';');
     button.addEventListener('click', () => {
       enabled = !enabled;
-      try { localStorage.setItem('fc-filter-enabled-v2', enabled ? '1' : '0'); } catch (e) {}
+      storeSet('fc-filter-enabled-v2', enabled ? '1' : '0');
       apply();
     });
     document.body.appendChild(button);
@@ -1710,9 +1777,7 @@
       const sex = sexByName.get(item.name) || null;
       if (enabled && sex && sex !== 'unknown' && !KEEP.has(sex)) hidden++; else shown++; // non-strict: checking/unknown count as shown
     }
-    ensureButton().textContent =
-      'Female+Couple: ' + (enabled ? 'ON' : 'OFF') +
-      ' • shown ' + shown + ' • hidden ' + hidden;
+    ensureButton().textContent = filterBadgeText(enabled, shown, hidden, RT_VERSION);
   }
   function scheduleCounter() {
     if (counterTimer) return;
@@ -1841,7 +1906,7 @@
   }).observe(document.documentElement, { childList: true, subtree: true });
   setInterval(hideTrending, 1000);
 
-  window.__rtResetFilter=()=>{ currentList=[]; queue.length=0; queued.clear(); if(button)button.textContent='Female+Couple: ON'; };
+  window.__rtResetFilter=()=>{ currentList=[]; queue.length=0; queued.clear(); if(button)button.textContent=filterBadgeText(true,0,0,RT_VERSION); };
   function apply() {
     if (!document.body) return;
     hideTrending();
