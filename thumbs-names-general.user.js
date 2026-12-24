@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.36
+// @version      4.9.37
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.36';
+  const RT_VERSION='4.9.37';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1963,6 +1963,46 @@
           if(e.matches('a,button,li')||e.closest('header,'+own))return;
           if(afterPlayer(e)&&!unsafe(e))hide(e);
         });
+      // Card rows/carousels whose heading was hidden but whose cards
+      // stayed (heading and row are separate branches): hide the
+      // widest safe container holding 2+ distinct video cards below
+      // the player. Unsafe (player/iframe/h1/site actions/script UI)
+      // and header/footer/nav descendants stop the climb, so the
+      // player, title/actions and download panel are never hidden;
+      // smaller safe rows inside an unsafe column still hide alone.
+      const byAncestor=new Map();
+      document.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+        if(!afterPlayer(a)||a.closest('header,footer,'+own)||a.querySelector('video'))return;
+        const href=a.getAttribute('href');
+        for(let el=a.parentElement;el&&el!==document.body;el=el.parentElement){
+          let set=byAncestor.get(el);if(!set){set=new Set();byAncestor.set(el,set);}
+          set.add(href);
+        }
+      });
+      const rows=[...byAncestor.entries()]
+        .filter(([el,set])=>set.size>=2&&afterPlayer(el)&&!unsafe(el)&&!el.querySelector('header,footer,nav'))
+        .map(([el])=>el);
+      rows.filter(el=>!rows.some(o=>o!==el&&o.contains(el))).forEach(hide);
+      // Orphan "See all" / "Show more" links and carousel arrows left
+      // behind by the hidden sections. Player controls (inside or
+      // beside the player element) and script UI are never touched.
+      document.querySelectorAll('a,button').forEach(e=>{
+        if(!afterPlayer(e)||e.closest('header,footer,'+own))return;
+        const t=norm(e);
+        const isSee=/^(see all|show more|view all|load more)\b/i.test(t);
+        const isArrow=/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t)
+          ||e.matches('[class*="arrow" i],[class*="prev" i],[class*="next" i],[aria-label*="previous" i],[aria-label*="next" i]');
+        if(!isSee&&!isArrow)return;
+        let inPlayer=false;
+        for(let p=e,i=0;p&&i<5;i++,p=p.parentElement){
+          if(p.matches&&p.matches('[class*="player" i],[id*="player" i]')){inPlayer=true;break;}
+          if(p.querySelector&&p.querySelector('video')){inPlayer=true;break;}
+        }
+        if(inPlayer)return;
+        hide(e);
+        const w=e.parentElement;
+        if(w&&!unsafe(w)&&norm(w).length<=40&&!w.querySelector('a[href*="/video/"]'))hide(w);
+      });
     };
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
