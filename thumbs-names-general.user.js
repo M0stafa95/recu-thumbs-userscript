@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.80
+// @version      4.9.81
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.80';
+  const RT_VERSION='4.9.81';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1625,7 +1625,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const me=dec(current).toLowerCase();
     const accounts=new Map(); // lowercase name -> {name,thumb}
     const fetched=new Set();
-    let state='idle', open=autoShow, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0; // auto-show on video + performer list pages, fetch delayed+spaced below
+    let state='idle', open=autoShow, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0, attempts=0, loadTimer=0, loadStarted=0; // auto-show on video + performer list pages, fetch delayed+spaced below
 
     const vidName=a=>{
       let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
@@ -1655,10 +1655,12 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         if(!old){if(accounts.size<60)accounts.set(k,{name:n,thumb});}else if(!old.thumb&&thumb)old.thumb=thumb;
       });
     };
-    const getDoc=async url=>{
-      const r=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(8000)});
+    const getDoc=async url=>{ // hard 8s timeout incl. body, older Firefox too
+      const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
+      try{const r=await fetch(url,{credentials:'same-origin',signal:ctl.signal});
       if(!r.ok)throw new Error('HTTP '+r.status);
-      return new DOMParser().parseFromString(await r.text(),'text/html');
+      return new DOMParser().parseFromString(await r.text(),'text/html');}
+      finally{clearTimeout(tm);}
     };
     // "See all" / "Show more" that are real links: read those pages too.
     const followLinks=async sec=>{
@@ -1704,7 +1706,12 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const sig=state+'|'+[...accounts.values()].map(x=>x.name+x.thumb).join();
       if(sig===drawn)return;drawn=sig;
       panel.textContent='';
-      if(!accounts.size){panel.textContent=(state==='loading'||state==='idle')?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
+      if(!accounts.size){
+        if(state==='loading'||state==='idle'){panel.textContent='بيحمّل…';return;}
+        panel.textContent=state==='error'?'المشابه ما اتحمّلش.':'ما لقيتش قسم Similar.';
+        const rb=document.createElement('button');rb.type='button';rb.textContent='إعادة المحاولة';
+        rb.style.cssText='display:block;margin:8px auto 2px;padding:7px 14px;border:1px solid #d8a6ec;border-radius:999px;background:#a046c8;color:#fff;font:700 13px system-ui;cursor:pointer';
+        rb.onclick=()=>{attempts=0;state='idle';drawn='';loadForList();};panel.appendChild(rb);return;}
       const grid=document.createElement('div');
       grid.style.cssText='display:grid;grid-template-columns:1fr;gap:8px'; // one Similar card per row
       panel.appendChild(grid);
@@ -1742,9 +1749,14 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const cacheLoad=()=>{try{const c=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
       if(c&&Date.now()-c.t<600000&&Array.isArray(c.items)){c.items.slice(0,60).forEach(x=>accounts.set(x.name.toLowerCase(),x));return accounts.size>0;}}catch(e){}return false;};
     const cacheSave=()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),items:[...accounts.values()].slice(0,60)}));}catch(e){}};
+    const scheduleLoad=ms=>{clearTimeout(loadTimer);loadTimer=setTimeout(()=>{if(open&&state!=='ready'&&state!=='loading')loadForList();},ms);};
     const loadForList=async()=>{
       if(state==='loading'||state==='ready')return;
-      state='loading';render();
+      if(document.hidden||dialogVisible()){scheduleLoad(5000);render();return;} // never stuck idle بيحمّل
+      attempts++;loadStarted=Date.now();
+      state='loading';drawn='';render();
+      const watchdog=setTimeout(()=>{if(state==='loading'&&Date.now()-loadStarted>=20000){state='error';drawn='';render();if(attempts<3)scheduleLoad(10000);}},21000);
+      try{const sec=sectionOf(document);if(sec){addFrom(sec);if(accounts.size){renderThrottled();cacheSave();}}}catch(e){}
       try{
         let url=location.origin+'/performer/'+encodeURIComponent(current)+'/similar';
         for(let page=0;page<10&&url;page++){
@@ -1761,9 +1773,11 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
           url=next?new URL(next.getAttribute('href'),location.origin).href:'';
           if(fetched.has(url))break;fetched.add(url);
         }
-        state='ready';
-      }catch(e){state='error';}
-      render();
+        state=accounts.size?'ready':'error';
+      }catch(e){state=accounts.size?'ready':'error';}
+      clearTimeout(watchdog);
+      if(state==='error'&&attempts<3)scheduleLoad(attempts*5000); // auto-retry backoff, then retry button
+      drawn='';render();
     };
     document.addEventListener('wheel',e=>{if(panel&&panel.contains(e.target))e.stopPropagation();},{passive:true,capture:true});
     // Auto-show stays open on outside click (Play etc.); Similar button toggles it.
@@ -1775,7 +1789,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     if(autoShow){ // auto-show as before: panel now, fetch after page settles
       if(cacheLoad())state='ready';
       render();document.addEventListener('DOMContentLoaded',render);[50,150,300,600,1200,2500,5000].forEach(ms=>setTimeout(render,ms)); // immediate panel, fetch below stays delayed
-      if(state!=='ready')setTimeout(()=>{if(open&&!document.hidden&&!dialogVisible())loadForList();},2500);
+      if(state!=='ready')scheduleLoad(2500); // delayed first fetch, retries if hidden/dialog
     }
     window.addEventListener('resize',()=>{if(open)render();},{passive:true});
   })();
