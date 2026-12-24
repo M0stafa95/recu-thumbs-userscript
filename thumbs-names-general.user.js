@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.37
+// @version      4.9.38
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.37';
+  const RT_VERSION='4.9.38';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1902,10 +1902,23 @@
       const labelText=e=>norm(e).replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
       const labelRe=/^(?:comments?|recommended(?: recordings| videos)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|.+['\u2019]s (?:recordings|clips)|recordings|clips)$/i;
       const isLabel=e=>!!e&&e.children.length<=3&&labelText(e).length<=80&&labelRe.test(labelText(e));
-      const player=document.querySelector('video');
-      const afterPlayer=e=>!player||!!(player.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const area=e=>{const r=e.getBoundingClientRect();return r.width*r.height;};
+      const mainPlayer=[...document.querySelectorAll('video')]
+        .filter(v=>!v.closest('a[href*="/video/"]'))
+        .sort((a,b)=>area(b)-area(a))[0]||null;
+      const playerFrame=mainPlayer?null:[...document.querySelectorAll('iframe')]
+        .sort((a,b)=>area(b)-area(a))[0]||null;
+      const anchor=mainPlayer||playerFrame;
+      const afterPlayer=e=>!anchor||!!(anchor.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
       const hasActions=e=>[...e.querySelectorAll('a,button')].some(x=>/^(favorite|bookmark|share|report|add to playlist)$/i.test(norm(x)));
-      const unsafe=e=>!e||e===document.body||e.matches('main,header,footer')||!!e.querySelector('video,iframe,h1')||!!e.querySelector(own)||hasActions(e);
+      // Only the MAIN player (not card-preview videos), the player frame,
+      // the h1 title, site actions, header/footer/nav or this script's
+      // own UI make a container unsafe. In 4.9.37 any <video>/<iframe>
+      // descendant did, so card rows (preview videos / embedded frames)
+      // and the comments block were never reached.
+      const unsafe=e=>!e||e===document.body||e.matches('main,header,footer')
+        ||(mainPlayer&&e.contains(mainPlayer))||(playerFrame&&e.contains(playerFrame))
+        ||!!e.querySelector('h1,header,footer,nav')||!!e.querySelector(own)||hasActions(e);
       const labels=[...document.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],li,div,span,p')]
         .filter(e=>isLabel(e)&&afterPlayer(e)&&!e.closest('header,'+own));
       const roots=labels.filter(e=>!labels.some(o=>o!==e&&o.contains(e)));
@@ -1951,7 +1964,6 @@
         let next=label.nextElementSibling,guard=0;
         while(next&&guard++<16&&!next.matches('footer,header')&&!unsafe(next)){
           const sibling=next;next=next.nextElementSibling;
-          if(isLabel(sibling)||[...sibling.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],div,span,p')].some(isLabel))break;
           hide(sibling);
         }
       }
@@ -1972,7 +1984,8 @@
       // smaller safe rows inside an unsafe column still hide alone.
       const byAncestor=new Map();
       document.querySelectorAll('a[href*="/video/"]').forEach(a=>{
-        if(!afterPlayer(a)||a.closest('header,footer,'+own)||a.querySelector('video'))return;
+        if(!afterPlayer(a)||a.closest('header,footer,'+own))return;
+        if(mainPlayer&&a.contains(mainPlayer))return;
         const href=a.getAttribute('href');
         for(let el=a.parentElement;el&&el!==document.body;el=el.parentElement){
           let set=byAncestor.get(el);if(!set){set=new Set();byAncestor.set(el,set);}
@@ -1983,20 +1996,68 @@
         .filter(([el,set])=>set.size>=2&&afterPlayer(el)&&!unsafe(el)&&!el.querySelector('header,footer,nav'))
         .map(([el])=>el);
       rows.filter(el=>!rows.some(o=>o!==el&&o.contains(el))).forEach(hide);
+      // Per-card fallback: even if a row container is unsafe (site
+      // actions/footer inside it), hide each card's own wrapper (the
+      // widest ancestor holding only this one video link), so no card
+      // row can stay visible. The current video's own link is kept.
+      const currentId=(location.pathname.match(/\/video\/([^/]+)/)||[])[1]||'';
+      document.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+        if(!afterPlayer(a)||a.closest('header,footer,'+own))return;
+        if(mainPlayer&&a.contains(mainPlayer))return;
+        if(currentId&&(a.getAttribute('href')||'').includes('/video/'+currentId))return;
+        let el=a;
+        for(let i=0;i<4&&el.parentElement&&el.parentElement!==document.body;i++){
+          const parent=el.parentElement;
+          if(unsafe(parent))break;
+          const hrefs=new Set([...parent.querySelectorAll('a[href*="/video/"]')]
+            .map(x=>x.getAttribute('href')));
+          if(hrefs.size!==1)break;
+          el=parent;
+        }
+        hide(el);
+      });
+      // Comments block: any comment textarea (whatever its placeholder)
+      // or "no comments yet" text below the player, with its container.
+      const hideCommentBlock=seed=>{
+        let el=seed;
+        for(let i=0;i<6&&el.parentElement&&el.parentElement!==document.body;i++){
+          const parent=el.parentElement;
+          if(unsafe(parent)||parent.querySelector('a[href*="/video/"]'))break;
+          if(norm(parent).length>20000)break;
+          el=parent;
+        }
+        if(!unsafe(el))hide(el);
+      };
+      document.querySelectorAll('textarea').forEach(e=>{
+        if(afterPlayer(e)&&!e.closest(own))hideCommentBlock(e);
+      });
+      document.querySelectorAll('div,span,p').forEach(e=>{
+        if(e.children.length>2||!afterPlayer(e)||e.closest('header,footer,'+own))return;
+        const t=norm(e);
+        if(t.length<=120&&/no comments|be the first to comment|leave a comment|write a comment/i.test(t))hideCommentBlock(e);
+      });
+      // Embedded sections below the player (comments/recommended in an
+      // iframe are unreachable by selectors): hide every iframe after
+      // the player that is not the player frame itself.
+      if(anchor)document.querySelectorAll('iframe').forEach(f=>{
+        if(f!==playerFrame&&afterPlayer(f)&&!f.closest(own))hide(f);
+      });
       // Orphan "See all" / "Show more" links and carousel arrows left
       // behind by the hidden sections. Player controls (inside or
       // beside the player element) and script UI are never touched.
-      document.querySelectorAll('a,button').forEach(e=>{
+      document.querySelectorAll('a,button,div,span,[role="button"]').forEach(e=>{
         if(!afterPlayer(e)||e.closest('header,footer,'+own))return;
+        if(e.querySelector('a[href*="/video/"]'))return;
+        if(mainPlayer&&e.contains(mainPlayer))return;
         const t=norm(e);
-        const isSee=/^(see all|show more|view all|load more)\b/i.test(t);
-        const isArrow=/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t)
-          ||e.matches('[class*="arrow" i],[class*="prev" i],[class*="next" i],[aria-label*="previous" i],[aria-label*="next" i]');
+        const isSee=t.length<=30&&/^(see all|show more|view all|load more)\b/i.test(t)&&e.children.length<=2;
+        const isArrow=(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t))
+          ||(e.children.length<=2&&e.matches('[class*="arrow" i],[class*="prev" i],[class*="next" i],[aria-label*="previous" i],[aria-label*="next" i]'));
         if(!isSee&&!isArrow)return;
         let inPlayer=false;
         for(let p=e,i=0;p&&i<5;i++,p=p.parentElement){
-          if(p.matches&&p.matches('[class*="player" i],[id*="player" i]')){inPlayer=true;break;}
-          if(p.querySelector&&p.querySelector('video')){inPlayer=true;break;}
+          if(mainPlayer&&p.contains&&p.contains(mainPlayer)){inPlayer=true;break;}
+          if(playerFrame&&p.contains&&p.contains(playerFrame)){inPlayer=true;break;}
         }
         if(inPlayer)return;
         hide(e);
