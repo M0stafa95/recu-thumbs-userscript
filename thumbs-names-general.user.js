@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.40
+// @version      4.9.41
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.40';
+  const RT_VERSION='4.9.41';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1377,7 +1377,7 @@
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
     const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');let t=Math.min(359999,(+d.slice(0,2))*3600+(+d.slice(2,4))*60+(+d.slice(4,6)));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};
-    const sizeBytes=async durSec=>{try{const urls=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8'));for(const u of urls.slice(-3)){const r=await fetch(u,{credentials:'include'});if(!r.ok)continue;const txt=await r.text();const avgs=[...txt.matchAll(/AVERAGE-BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);const peaks=[...txt.matchAll(/(?<![\w-])BANDWIDTH=(\d+)/gi)].map(m=>+m[1]);const bw=avgs.length?Math.max(...avgs):(peaks.length?Math.max(...peaks):0);if(bw&&durSec)return Math.round(bw*durSec/8);}}catch(e){}return 0;};
+    const sizeBytes=async durSec=>{const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);const get=u=>new Promise(res=>{fetch(u,{credentials:'include'}).then(async r=>res(r.ok?await r.text():'')).catch(()=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,onload:r=>res(r&&r.status<400?String(r.responseText||'') :''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});});const head=u=>new Promise(res=>{if(!gm)return res(0);try{gm({method:'HEAD',url:u,timeout:8000,onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);res(m?+m[1]:0);},onerror:()=>res(0),ontimeout:()=>res(0)});}catch(e){res(0);}});try{const found=new Set(performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8')));document.querySelectorAll('video,source').forEach(v=>{const u=v.currentSrc||v.src;if(u&&u.includes('.m3u8'))found.add(u);});const html=document.documentElement.innerHTML.replace(/\\\//g,'/').replace(/&amp;/g,'&');for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))found.add(m[0]);for(const u of [...found].slice(-6).reverse()){const txt=await get(u);if(!txt.includes('#EXTM3U'))continue;const lines=txt.split(/\r?\n/);let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i);const bw=avg?+avg[1]:(peak?+peak[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(bw&&uri&&(!best||bw>best.bw))best={bw,uri:new URL(uri,u).href};}if(best){let dur=durSec;const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);if(ext>0)dur=ext;if(dur)return Math.round(best.bw*dur/8);}const segs=[];let segDur=0,total=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){segDur=+m[1];total+=segDur;const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri&&segs.length<3)segs.push({uri:new URL(uri,u).href,dur:segDur});}}if(total>0&&segs.length){let bytes=0,secs=0;for(const seg of segs){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;}}if(bytes&&secs)return Math.round(bytes/secs*total);}}}catch(e){}return 0;};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
@@ -1403,7 +1403,7 @@
       wrap.appendChild(card);document.body.appendChild(wrap);
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
-      sizeBytes(durSec).then(b=>{window.__rpSizeBytes=b||0;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b);});
+      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(b=>{window.__rpSizeBytes=b||0;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b);return b;});
       // One real frame of this video, never the storyboard grid. The player
       // often has no decoded frame at click time (poster only), so keep
       // retrying on media events + polling, and nudge loading (muted,
@@ -1526,7 +1526,7 @@
             parts.push(fmt(s)+'-'+fmt(e));}
           spec=mode+':'+parts.join(',');}
         sendBtn.disabled=true;err.textContent='';
-        try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
+        try{if(!window.__rpSizeBytes&&window.__rpSizePromise)await Promise.race([window.__rpSizePromise,new Promise(r=>setTimeout(r,8000))]);}catch(e){}try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
         const dup=await new Promise(res=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(null);req({method:'GET',url:'http://127.0.0.1:50708/status?url='+encodeURIComponent(location.href)+'&spec='+encodeURIComponent(spec),headers:{'X-RecuDown-Panel':'1'},timeout:1500,onload:r=>{try{res(JSON.parse(r.responseText||'null'));}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}});
         if(dup&&dup.duplicate){err.textContent='Already in queue — not sent again.'+(dup.reason?' ('+dup.reason+')':'');sendBtn.disabled=false;return;}
         const d=fmt(durSec);
