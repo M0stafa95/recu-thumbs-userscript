@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.41
+// @version      4.9.42
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.41';
+  const RT_VERSION='4.9.42';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1377,7 +1377,58 @@
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
     const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');let t=Math.min(359999,(+d.slice(0,2))*3600+(+d.slice(2,4))*60+(+d.slice(4,6)));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};
-    const sizeBytes=async durSec=>{const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);const get=u=>new Promise(res=>{fetch(u,{credentials:'include'}).then(async r=>res(r.ok?await r.text():'')).catch(()=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,onload:r=>res(r&&r.status<400?String(r.responseText||'') :''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});});const head=u=>new Promise(res=>{if(!gm)return res(0);try{gm({method:'HEAD',url:u,timeout:8000,onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);res(m?+m[1]:0);},onerror:()=>res(0),ontimeout:()=>res(0)});}catch(e){res(0);}});try{const found=new Set(performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('.m3u8')));document.querySelectorAll('video,source').forEach(v=>{const u=v.currentSrc||v.src;if(u&&u.includes('.m3u8'))found.add(u);});const html=document.documentElement.innerHTML.replace(/\\\//g,'/').replace(/&amp;/g,'&');for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))found.add(m[0]);for(const u of [...found].slice(-6).reverse()){const txt=await get(u);if(!txt.includes('#EXTM3U'))continue;const lines=txt.split(/\r?\n/);let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i);const bw=avg?+avg[1]:(peak?+peak[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(bw&&uri&&(!best||bw>best.bw))best={bw,uri:new URL(uri,u).href};}if(best){let dur=durSec;const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);if(ext>0)dur=ext;if(dur)return Math.round(best.bw*dur/8);}const segs=[];let segDur=0,total=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){segDur=+m[1];total+=segDur;const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri&&segs.length<3)segs.push({uri:new URL(uri,u).href,dur:segDur});}}if(total>0&&segs.length){let bytes=0,secs=0;for(const seg of segs){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;}}if(bytes&&secs)return Math.round(bytes/secs*total);}}}catch(e){}return 0;};
+    const sizeBytes=async durSec=>{
+      const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
+      const gmGet=u=>new Promise(res=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,onload:r=>res(r&&r.status<400?String(r.responseText||''):''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});
+      // GM first: plain fetch to the CDN playlist is CORS/protection
+      // blocked and a resolved-but-not-ok fetch used to return ''
+      // with no GM retry, so no size ever appeared (2026-12-24).
+      const get=async u=>{const viaGm=await gmGet(u);if(viaGm)return viaGm;try{const r=await fetch(u,{credentials:'include'});return r.ok?await r.text():'';}catch(e){return '';}};
+      const head=u=>new Promise(res=>{const done=n=>res(n||0);if(gm){try{gm({method:'HEAD',url:u,timeout:8000,onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);done(m?+m[1]:0);},onerror:()=>done(0),ontimeout:()=>done(0)});return;}catch(e){}}fetch(u,{method:'HEAD',credentials:'include'}).then(r=>done(+r.headers.get('content-length')||0)).catch(()=>done(0));});
+      const unesc=t=>String(t||'').replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/').replace(/&amp;/g,'&').replace(/\\u0026/g,'&');
+      // The site's own download menu prints exact sizes per quality
+      // ("Download 720p (8.6 GB)"); that beats any playlist maths.
+      const menuSize=()=>{let best=0;const scan=t=>{for(const m of String(t||'').matchAll(/(?:1080p|720p|480p|360p|full\s*hd|hd|sd)[^0-9]{0,24}([\d]+(?:[.,]\d+)?)\s*(GB|MB)/gi)){const n=parseFloat(m[1].replace(',','.'))*(/gb/i.test(m[2])?1073741824:1048576);if(n>best)best=n;}};try{scan(document.body?document.body.innerText:'');scan(unesc(document.documentElement.innerHTML));}catch(e){}return Math.round(best);};
+      const discover=()=>{const found=new Set();const add=u=>{if(u&&String(u).includes('.m3u8'))found.add(String(u));};
+        try{performance.getEntriesByType('resource').forEach(e=>add(e.name));}catch(e){}
+        document.querySelectorAll('video,source').forEach(v=>{add(v.currentSrc||v.src);});
+        document.querySelectorAll('iframe').forEach(f=>{try{const w=f.contentWindow;if(w){w.performance.getEntriesByType('resource').forEach(e=>add(e.name));w.document.querySelectorAll('video,source').forEach(v=>add(v.currentSrc||v.src));add(unesc(w.document.documentElement.innerHTML).match(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/i)?.[0]);}}catch(e){}});
+        const html=unesc(document.documentElement.innerHTML);
+        for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))add(m[0]);
+        for(const m of html.matchAll(/["']([^"'\s<>]+\.m3u8[^"'\s<>]*)["']/gi)){try{add(new URL(m[1],location.href).href);}catch(e){}}
+        return [...found];};
+      const sampleSegs=async(lines,base,total)=>{const segs=[];let d=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){d=+m[1];const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri)segs.push({uri:new URL(uri,base).href,dur:d});}}
+        if(!segs.length||total<=0)return 0;
+        // Spread samples (start/middle/end): first segments alone
+        // overstate a low-bitrate file (intro runs hotter).
+        const picks=[...new Set([0,Math.floor(segs.length/4),Math.floor(segs.length/2),Math.floor(3*segs.length/4),segs.length-1])].map(i=>segs[i]);
+        let bytes=0,secs=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;}}
+        return bytes&&secs?Math.round(bytes/secs*total):0;};
+      const fromPlaylist=async u=>{const txt=await get(u);if(!txt.includes('#EXTM3U'))return 0;const lines=txt.split(/\r?\n/);
+        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i);const bw=avg?+avg[1]:(peak?+peak[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(bw&&uri&&(!best||bw>best.bw))best={bw,avg:!!avg,uri:new URL(uri,u).href};}
+        if(best){const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
+          if(best.avg&&dur)return Math.round(best.bw*dur/8);
+          // Peak BANDWIDTH alone overstates ~3x; sample real segments.
+          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return sampled;
+          return dur?Math.round(best.bw*dur/8):0;}
+        const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
+        return sampleSegs(lines,u,total>0?total:durSec);};
+      try{
+        const fromMenu=menuSize();if(fromMenu)return fromMenu;
+        // The playlist is fetched only once the player wakes (thumb
+        // capture nudges it), so a single look at panel-open found
+        // nothing. Rediscover while the panel is open.
+        const tried=new Set();
+        for(let attempt=0;attempt<14;attempt++){
+          for(const u of discover().slice(-8).reverse()){
+            if(tried.has(u))continue;tried.add(u);
+            const b=await fromPlaylist(u);if(b)return b;
+          }
+          const m2=menuSize();if(m2)return m2;
+          await new Promise(r=>setTimeout(r,700));
+        }
+      }catch(e){}
+      return 0;};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
