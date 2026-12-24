@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.84
+// @version      4.9.85
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.84';
+  const RT_VERSION='4.9.85';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1332,7 +1332,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const canvasBlob=(c,type)=>new Promise(res=>{try{c.toBlob(b=>res(b),type||'image/jpeg',0.92);}catch(e){res(null);}});
     const withTimeout=(pr,ms,fallback)=>Promise.race([Promise.resolve(pr).catch(()=>fallback),new Promise(res=>setTimeout(()=>res(fallback),ms))]);
     const gmBlob=url=>new Promise(res=>{
-      const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:null;
+      const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr); // loader xhr: direct GM undefined in page-context eval
       if(!req)return res(null);
       try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*',Referer:location.href},onload:r=>{try{if(!r||(r.status&&r.status!==200))return res(null);const x=r.response;if(x&&x.size>500)return res(x);if(x&&x.byteLength>500)return res(new Blob([x]));if(typeof x==='string'&&x.length>500){const b=new Uint8Array(x.length);for(let i=0;i<x.length;i++)b[i]=x.charCodeAt(i)&255;return res(new Blob([b]));}res(null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
     });
@@ -1750,15 +1750,17 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const urls=[],seen=new Set();const push=u=>{try{const abs=new URL(u,location.origin).href;if(!seen.has(abs)){seen.add(abs);urls.push(abs);}}catch(e){}};
       document.querySelectorAll('a[href]').forEach(a=>{const href=a.getAttribute('href')||'',txt=(a.textContent||'').trim();
         if(/similar/i.test(href)||/^\W*(similar|see all|show more)\b/i.test(txt))push(href);});
-      push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
+      push(location.href);push(location.origin+'/performer/'+encodeURIComponent(current)+'/likes');push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
       push(location.origin+'/'+encodeURIComponent(current)+'/similar');
-      return urls.slice(0,4);
+      return urls.slice(0,6);
     };
     const getDoc=async url=>{ // hard 8s timeout incl. body, older Firefox too
       const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
       const work=(async()=>{const r=await fetch(url,{credentials:'same-origin',signal:ctl.signal});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');})();
-      const gmDoc=()=>new Promise((res,rej)=>{if(typeof GM_xmlhttpRequest!=='function')return rej(new Error('no GM'));
-        try{GM_xmlhttpRequest({method:'GET',url,timeout:8000,headers:{Accept:'text/html'},onload:r=>{if(r&&r.status>=200&&r.status<300&&r.responseText)res(new DOMParser().parseFromString(r.responseText,'text/html'));else rej(new Error('GM HTTP '+(r&&r.status)));},onerror:()=>rej(new Error('GM error')),ontimeout:()=>rej(new Error('GM timeout'))});}catch(e2){rej(e2);}});
+      const gmDoc=()=>new Promise((res,rej)=>{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr); // loader xhr + postMessage bridge: direct GM undefined in page-context eval (sneakypear Similar root)
+        const bridge=()=>{const id='sim'+Date.now()+Math.random();const onMsg=ev=>{const d=ev.data;if(d&&d.__rtRes===1&&d.id===id){window.removeEventListener('message',onMsg);if(d.ok&&d.text)res(new DOMParser().parseFromString(d.text,'text/html'));else rej(new Error('bridge HTTP '+d.status));}};window.addEventListener('message',onMsg);window.postMessage({__rtReq:1,id,url,timeout:8000},'*');setTimeout(()=>{window.removeEventListener('message',onMsg);rej(new Error('bridge timeout'));},9000);};
+        if(!req)return bridge();
+        try{req({method:'GET',url,timeout:8000,headers:{Accept:'text/html'},onload:r=>{if(r&&r.status>=200&&r.status<300&&r.responseText)res(new DOMParser().parseFromString(r.responseText,'text/html'));else bridge();},onerror:()=>bridge(),ontimeout:()=>bridge()});}catch(e2){bridge();}});
       const docBlocked=doc=>{const txt=(doc.body&&doc.body.innerText||'').slice(0,4000);
         return /cloudflare|attention required|refresh the page|sign in to continue|log in to continue/i.test(txt)||!doc.querySelector('a[href*="/video/"],a[href*="/performer/"]');};
       try{const doc=await Promise.race([work,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8500))]);
