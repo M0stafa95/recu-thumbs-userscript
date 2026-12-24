@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.88
+// @version      4.9.89
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.88';
+  const RT_VERSION='4.9.89';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1715,10 +1715,11 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const m=p.match(/^\/performer\/([^/]+)\/video\//)||p.match(/^\/([^/]+)\/video\//);
       return m?dec(m[1]):'';
     };
+    const SIM_HEAD=/^\s*(?:Similar(?:\s+Recordings|\s+Performers|\s+Models|\s+to\s+.+)?|Performer\s+.+\s+Similar\s+Recordings)\s*$/i; // section + dedicated-page titles (karin_lover)
     const sectionOf=doc=>{
-      const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>/^\s*Similar(?: Recordings| Performers| Models)?\s*$/i.test(e.textContent||''));
+      const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>SIM_HEAD.test(e.textContent||''));
       for(let el=h&&h.parentElement,i=0;el&&i<8;i++,el=el.parentElement){
-        if(el===doc.body)return null; // heading ancestor may contain player; links still extracted
+        if(el===doc.body||el.tagName==='MAIN')return null; // too broad: addAfterHeading bounds by next heading
         if(el.querySelector('a[href*="/video/"]'))return el;
       }
       return null;
@@ -1742,11 +1743,11 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         if(m&&!/^(performer|performers|search|login|similar|type|tag|tags)$/i.test(m[1]))addName(dec(m[1]),a);});
     };
     const addAfterHeading=doc=>{ // section container too deep/body: links after Similar heading, before next heading
-      const h=[...doc.querySelectorAll('h1,h2,h3,h4')].find(e=>/^\s*Similar(?: Recordings| Performers| Models)?\s*$/i.test(e.textContent||''));
+      const h=[...doc.querySelectorAll('h1,h2,h3,h4')].find(e=>SIM_HEAD.test(e.textContent||''));
       if(!h)return;
       const nextH=[...doc.querySelectorAll('h1,h2,h3,h4')].find(e=>e!==h&&(h.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)&&(e.textContent||'').trim().length>2);
       const inRange=a=>(h.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)&&(!nextH||(a.compareDocumentPosition(nextH)&Node.DOCUMENT_POSITION_FOLLOWING));
-      doc.querySelectorAll('a[href]').forEach(a=>{if(!inRange(a))return;const n=vidName(a);if(n){addName(n,a);return;}
+      doc.querySelectorAll('a[href]').forEach(a=>{if(!inRange(a)||(a.closest&&a.closest('header,footer,nav,aside')))return;const n=vidName(a);if(n){addName(n,a);return;}
         let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
         const m=p.match(/^\/performer\/([^/]+)(?:\/|$)/);if(m)addName(dec(m[1]),a);});
     };
@@ -1760,7 +1761,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       if(accounts.size===before)addAfterHeading(doc);
       if(accounts.size!==before)return true;
       let path='';try{path=new URL(url,location.origin).pathname;}catch(e){}
-      const head=[...doc.querySelectorAll('h1,h2,h3')].some(e=>/^\s*Similar(?:\s+to\b|\s+Recordings\b|\s+Performers\b|\s+Models\b|\s*$)/i.test(e.textContent||''));
+      const head=[...doc.querySelectorAll('h1,h2,h3')].some(e=>SIM_HEAD.test(e.textContent||''));
       if(/\/similar\/?$/.test(path)&&head){addFrom(doc.querySelector('main')||doc.body);return accounts.size!==before;}
       return false;
     };
@@ -1769,8 +1770,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       document.querySelectorAll('a[href]').forEach(a=>{const href=a.getAttribute('href')||'',txt=(a.textContent||'').trim();
         let path='';try{path=new URL(href,location.origin).pathname;}catch(e){return;}
         if(/\/similar\/?$/.test(path)||/^\W*similar\b/i.test(txt))push(href);});
-      push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
-      push(location.origin+'/'+encodeURIComponent(current)+'/similar');
+      push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar'); // canonical only; /<name>/similar is a 404 Trending page
       return urls.slice(0,6);
     };
     const getDoc=async url=>{ // hard 8s timeout incl. body, older Firefox too
@@ -1857,7 +1857,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       if(now-lastRender>=1200){lastRender=now;render();return;}
       if(!renderTimer)renderTimer=setTimeout(()=>{renderTimer=0;lastRender=Date.now();render();},1200-(now-lastRender));
     };
-    const cacheKey='rt-similar2:'+me; // v4.9.88: old cache may hold whole-page strangers
+    const cacheKey='rt-similar3:'+me; // v4.9.89: old cache may hold preview-only/stranger lists
     const cacheLoad=()=>{try{const c=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
       if(c&&Date.now()-c.t<600000&&Array.isArray(c.items)){c.items.slice(0,60).forEach(x=>accounts.set(x.name.toLowerCase(),x));return accounts.size>0;}}catch(e){}return false;};
     const cacheSave=()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),items:[...accounts.values()].slice(0,60)}));}catch(e){}};
