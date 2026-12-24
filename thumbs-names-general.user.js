@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.51
-// @description  Buttons only: RecuDown panel, Similar, Last Recent, Camera. No page layout/shape modifications.
+// @version      4.9.52
+// @description  Buttons only: RecuDown panel (docks and pushes page), Similar, Last Recent, Camera. No hiding/grid/filter modifications.
 // @match        *://*/*
 // @match        file:///*
 // @run-at       document-start
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.51';
+  const RT_VERSION='4.9.52';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -173,7 +173,14 @@
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
       const v=videoEl();const durSec=v&&Number.isFinite(v.duration)&&v.duration>0?v.duration:(parseTime(duration())||0);
-      // Overlay only: panel floats over the page; site layout untouched.
+      // Push layout: panel docks right and page content (incl. player)
+      // shrinks into the remaining width, so the video stays fully visible
+      // and clickable while picking Start/End. No dim overlay over video.
+      const prevMargin=document.body.style.marginRight,prevTransition=document.body.style.transition;
+      document.getElementById('recu-panel-push')?.remove();
+      const pushStyle=document.createElement('style');pushStyle.id='recu-panel-push';
+      pushStyle.textContent='body{margin-right:min(440px,42vw)!important;transition:margin-right .18s ease}video,iframe{max-width:100%!important}';
+      document.head.appendChild(pushStyle);
       const wrap=document.createElement('div');wrap.id='recu-panel';
       wrap.style.cssText='position:fixed;top:0;right:0;bottom:0;z-index:2147483000;background:none;display:flex;justify-content:flex-end;font-family:"Segoe UI",system-ui,sans-serif;pointer-events:none';
       const card=document.createElement('div');
@@ -308,7 +315,7 @@
         if(mode!=='full'){const list=mode==='clip'?[0]:rows.map((_,i)=>i);list.forEach(i=>body.appendChild(clipRow(i)));
           if(mode==='multi'){const add=document.createElement('button');add.textContent='+ Add clip';add.style.cssText='background:none;border:0;color:#60A5FA;font-size:14px;cursor:pointer;margin-top:14px;padding:0';add.onclick=()=>{rows.push({s:'',e:''});render();};body.appendChild(add);body.appendChild(totalsEl);totals();}}
         sendBtn.textContent=mode==='multi'?'Add clips to Queue':'Add to Queue';}
-      const close=()=>{wrap.remove();document.removeEventListener('keydown',esc,true);};
+      const close=()=>{wrap.remove();pushStyle.remove();document.body.style.marginRight=prevMargin;document.body.style.transition=prevTransition;document.removeEventListener('keydown',esc,true);};
       const sitePopup=()=>[...document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"],.modal,.popup,.popover,[class*="modal"],[class*="popup"]')].some(el=>!wrap.contains(el)&&el.offsetParent!==null&&el.getBoundingClientRect().width>80&&el.getBoundingClientRect().height>40);
       const esc=e=>{if(e.key!=='Escape')return;if(sitePopup())return;e.stopPropagation();close();};
       document.addEventListener('keydown',esc,true);
