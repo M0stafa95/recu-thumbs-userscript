@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.64
+// @version      4.9.65
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.64';
+  const RT_VERSION='4.9.65';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -148,8 +148,30 @@
       // retrying on media events + polling, and nudge loading (muted,
       // restored afterwards) until a frame is captured.
       (function captureThumb(){
-        const th=card.querySelector('#rp-thumb');let done=false,tempShown=false,tries=0;window.__rpThumbUrl='';
-        const show=(src,final)=>{if(done||!src||!document.body.contains(th))return false;if(/^https?:/i.test(src))window.__rpThumbUrl=src;if(final)done=true;else tempShown=true;const img=document.createElement('img');img.src=src;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';th.textContent='';th.appendChild(img);return true;};
+        const th=card.querySelector('#rp-thumb');let done=false,tempShown=false,tries=0;window.__rpThumbUrl='';window.__rpThumbData='';window.__rpThumbDiag=[];
+        const noteThumb=reason=>{if(reason&&!window.__rpThumbDiag.includes(reason))window.__rpThumbDiag.push(reason);try{console.info('[RecuDown thumb]',reason);}catch(e){}};
+        // Firefox private + Tampermonkey can return GM binary responses as
+        // ArrayBuffer / typed array / binary string instead of Blob (the
+        // performer-cards path already handles this; the panel did not, so
+        // a thumb that Brave registered silently never registered here).
+        const gmThumbBlob=url=>new Promise(resolve=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req){noteThumb('gm-unavailable');return resolve(null);}
+          req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Referer:location.origin+'/',Accept:'image/avif,image/webp,image/*,*/*;q=0.8'},
+            onload:r=>{try{if(!r||(r.status&&r.status!==200)){noteThumb('gm-http-'+((r&&r.status)||0));return resolve(null);}const resp=r.response;
+              if(resp&&resp.size>500)return resolve(resp);
+              if(resp&&resp.byteLength>500)return resolve(new Blob([resp]));
+              if(resp&&ArrayBuffer.isView(resp)&&resp.byteLength>500)return resolve(new Blob([resp]));
+              if(typeof resp==='string'&&resp.length>500){if(/^data:image\//i.test(resp))return resolve(resp);const bytes=new Uint8Array(resp.length);for(let i=0;i<resp.length;i++)bytes[i]=resp.charCodeAt(i)&255;return resolve(new Blob([bytes]));}
+              noteThumb('gm-empty-'+(resp?typeof resp:'null'));resolve(null);}catch(e){noteThumb('gm-shape');resolve(null);}},
+            onerror:()=>{noteThumb('gm-error');resolve(null);},ontimeout:()=>{noteThumb('gm-timeout');resolve(null);}});}catch(e){noteThumb('gm-throw');resolve(null);}});
+        const compressThumb=img=>{try{if(!img||!img.naturalWidth||!img.naturalHeight)return '';
+            for(const [w,h,q] of [[320,180,.72],[256,144,.6],[192,108,.55]]){const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+              const sc=Math.max(w/img.naturalWidth,h/img.naturalHeight);x.drawImage(img,(w-img.naturalWidth*sc)/2,(h-img.naturalHeight*sc)/2,img.naturalWidth*sc,img.naturalHeight*sc);
+              const out=c.toDataURL('image/jpeg',q);if(out.length<=240000)return out;}
+            noteThumb('data-too-large');return '';}catch(e){noteThumb('canvas-tainted');return '';}};
+        const rememberThumbData=(img,src)=>{if(window.__rpThumbData)return window.__rpThumbData;
+          if(typeof src==='string'&&/^data:image\//i.test(src)&&src.length<=240000){window.__rpThumbData=src;return src;}
+          const out=compressThumb(img);if(out)window.__rpThumbData=out;return out;};
+        const show=(src,final)=>{if(done||!src||!document.body.contains(th))return false;if(/^https?:/i.test(src))window.__rpThumbUrl=src;if(final)done=true;else tempShown=true;const img=document.createElement('img');img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;display:block';img.onload=()=>rememberThumbData(img,src);img.src=src;th.textContent='';th.appendChild(img);return true;};
         // Storyboard seam detection: a contact sheet's total ratio is a normal
         // 16:9, so ratio alone never crops it. Cell boundaries are sharp
         // discontinuities; score candidate column/row counts by seam strength
@@ -183,13 +205,10 @@
           if(done||tempShown||!url)return fin(false);
           let abs;try{abs=new URL(url,location.href).href;}catch(e){return fin(false);}
           if(/logo|recu-og|warning/i.test(abs))return fin(false);
-          const viaBytes=()=>{ // referrer/CORS-blocked or tainted: fetch bytes via GM
-            try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
-              if(!req)return fin(false);
-              req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;
-                if(!b||b.size<500)return fin(false);
-                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{if(im2.naturalWidth<80||im2.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;const g=detectGrid(im2);fin(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>fin(false);im2.src=fr.result;};fr.onerror=()=>fin(false);fr.readAsDataURL(b);},
-                onerror:()=>fin(false),ontimeout:()=>fin(false)});}catch(e){fin(false);}};
+          const viaBytes=async()=>{ // referrer/CORS-blocked or tainted: fetch bytes via GM
+            const b=await gmThumbBlob(abs);if(!b)return fin(false);
+            if(typeof b==='string'){const im2=new Image();im2.onload=()=>{if(im2.naturalWidth<80||im2.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;rememberThumbData(im2,b);fin(show(b,false));};im2.onerror=()=>fin(false);im2.src=b;return;}
+            const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{if(im2.naturalWidth<80||im2.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;const g=detectGrid(im2);const shown=g&&g!=='tainted'?cropCentre(im2,g):fr.result;rememberThumbData(im2,shown);fin(show(shown,false));};im2.onerror=()=>{noteThumb('bytes-decode');fin(false);};im2.src=fr.result;};fr.onerror=()=>{noteThumb('bytes-read');fin(false);};fr.readAsDataURL(b);};
           const img=new Image();
           img.onload=()=>{if(done||tempShown||img.naturalWidth<80||img.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;
             const g=detectGrid(img);
@@ -220,12 +239,17 @@
             urls.filter(u=>(vid&&u.includes(vid))||/thumb|preview|storyboard|poster|snapshot/i.test(u)).slice(0,24).forEach(push);}catch(e){}
           // This video's own images first, then the rest.
           return out.sort((a,b)=>((vid&&b.includes(vid))?1:0)-((vid&&a.includes(vid))?1:0)).slice(0,40);};
-        const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth>=80&&i.naturalHeight>=45){window.__rpThumbUrl=abs;res(true);}else res(false);};i.onerror=()=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(false);req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;if(b&&b.size>500){window.__rpThumbUrl=abs;res(true);}else res(false);},onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};i.src=abs;});
+        const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth>=80&&i.naturalHeight>=45){window.__rpThumbUrl=abs;rememberThumbData(i,abs);res(true);}else res(false);};i.onerror=async()=>{const b=await gmThumbBlob(abs);if(b){window.__rpThumbUrl=abs;res(true);}else res(false);};i.src=abs;});
+        const ensureThumbData=async()=>{if(window.__rpThumbData||!window.__rpThumbUrl)return window.__rpThumbData||'';
+          const b=await gmThumbBlob(window.__rpThumbUrl);if(!b)return '';
+          const dataUrl=typeof b==='string'?b:await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result||''));fr.onerror=()=>res('');fr.readAsDataURL(b);});
+          if(!dataUrl)return '';const img=await new Promise(res=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>res(null);i.src=dataUrl;});
+          return img?rememberThumbData(img,dataUrl):'';};
         let fbBusy=false,fbTries=0;const fallback=async()=>{if(fbBusy)return;fbBusy=true;try{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}}finally{fbBusy=false;}
           // Poster/resources often appear only after the player wakes: keep
           // retrying while the panel is open instead of one shot at click.
-          if(!window.__rpThumbUrl&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
-        window.__rpThumbRegister=async()=>{if(window.__rpThumbUrl)return window.__rpThumbUrl;fallback();for(let i=0;i<30&&!window.__rpThumbUrl;i++)await new Promise(r=>setTimeout(r,100));return window.__rpThumbUrl||'';};
+          if((!window.__rpThumbUrl||!window.__rpThumbData)&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
+        window.__rpThumbRegister=async()=>{fallback();for(let i=0;i<30&&(!window.__rpThumbUrl||!window.__rpThumbData);i++)await new Promise(r=>setTimeout(r,100));if(window.__rpThumbUrl&&!window.__rpThumbData)await ensureThumbData();return window.__rpThumbUrl||'';};
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
             const d=x.getImageData(0,0,320,180).data;let sum=0;for(let i=0;i<d.length;i+=1600)sum+=d[i]+d[i+1]+d[i+2];
@@ -279,15 +303,27 @@
             const fmtT=v=>[Math.floor(v/3600),Math.floor(v%3600/60),v%60].map(x=>String(x).padStart(2,'0')).join(':');parts.push(fmtT(s)+'-'+fmtT(e));}
           spec=mode+':'+parts.join(',');}
         sendBtn.disabled=true;err.textContent='';
-        try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
+        try{if(window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
         const dup=await new Promise(res=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(null);req({method:'GET',url:'http://127.0.0.1:50708/status?url='+encodeURIComponent(location.href)+'&spec='+encodeURIComponent(spec),headers:{'X-RecuDown-Panel':'1'},timeout:1500,onload:r=>{try{res(JSON.parse(r.responseText||'null'));}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}});
         if(dup&&dup.duplicate){err.textContent='Already in queue — not sent again.'+(dup.reason?' ('+dup.reason+')':'');sendBtn.disabled=false;return;}
         const d=fmt(durSec);
         const a=document.createElement('a');
         const thumbUrl=(()=>{const shown=card.querySelector('#rp-thumb img');if(shown&&/^https?:/i.test(shown.src))return shown.src;if(window.__rpThumbUrl)return window.__rpThumbUrl;const vv=videoEl();if(vv&&vv.poster)return vv.poster;const m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');if(m&&m.content)return m.content;const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];try{const r=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))&&!/logo/i.test(u));if(r.length)return r[r.length-1];}catch(e){}const im=[...document.querySelectorAll('img')].filter(i=>{const b=i.getBoundingClientRect();return b.width>80&&b.height>45&&!/logo|avatar|icon/i.test(i.src||'');}).sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];return im?(im.currentSrc||im.src||''):'';})();
+        // URL + compressed data fallback: the URL alone can be blocked
+        // for the app (signed/referrer/protection) even when Firefox
+        // shows it, so POST the exact panel picture to localhost first.
+        // The recudown:// payload still carries the URL as before.
+        let thumbReason='';
+        if(window.__rpThumbData){thumbReason=await new Promise(res=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res('gm-unavailable');
+          req({method:'POST',url:'http://127.0.0.1:50708/thumb',headers:{'X-RecuDown-Panel':'1','Content-Type':'application/json'},timeout:2500,
+            data:JSON.stringify({url:location.href,thumb:thumbUrl||'',data:window.__rpThumbData,diag:(window.__rpThumbDiag||[]).slice(-4)}),
+            onload:r=>{try{const body=JSON.parse(r.responseText||'null');res(body&&body.ok?'':('app-'+((body&&body.reason)||('http-'+r.status))));}catch(e){res('app-bad-reply');}},
+            onerror:()=>res('app-unreachable'),ontimeout:()=>res('app-timeout')});}catch(e){res('gm-throw');}});}
+        else thumbReason=thumbUrl?('no-data:'+((window.__rpThumbDiag||[]).slice(-2).join(',')||'unknown')):'no-thumb-found';
+        if(thumbReason)try{console.info('[RecuDown thumb] send fallback failed:',thumbReason);}catch(e){}
         a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
-        close();toast('Sent to RecuDownloader!');
+        close();toast('Sent to RecuDownloader!'+(thumbReason?' · الصورة: '+thumbReason:''));
       };
       render();
     }
