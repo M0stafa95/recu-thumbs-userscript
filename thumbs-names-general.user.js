@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.76
+// @version      4.9.77
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.76';
+  const RT_VERSION='4.9.77';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -63,13 +63,33 @@
       const mk = () => { const dt = new DataTransfer(); dt.items.add(file); return dt; };
       const startPath = location.pathname;
       const done = () => location.pathname !== startPath || /Result for Job/i.test((document.body || {}).innerText || '');
+      const exactSearchButton = () => [...document.querySelectorAll('button,input[type=submit],input[type=button],a[role=button]')]
+        .map(b => ({ b, label: (b.textContent || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim(), r: b.getBoundingClientRect() }))
+        .filter(x => /^(search|بحث)$/i.test(x.label) && !x.b.disabled && x.r.width > 0 && x.r.height > 0 && getComputedStyle(x.b).visibility !== 'hidden' && getComputedStyle(x.b).display !== 'none')
+        // Exact visible Search below frame.jpg preview, never a header/nav
+        // Search control: prefer submit buttons, then the lowest/largest.
+        .sort((a, b) => ((b.b.type === 'submit') - (a.b.type === 'submit')) || (b.r.top - a.r.top) || ((b.r.width * b.r.height) - (a.r.width * a.r.height)))[0]?.b || null;
       const clickSearch = async () => {
-        const btn = await waitFor(() => [...document.querySelectorAll('button,input[type=submit],a[role=button]')]
-          .find(b => /search|find|submit|بحث/i.test((b.textContent || b.value || b.getAttribute('aria-label') || '').trim()) && !b.disabled), 8000);
-        if (btn && !done()) { btn.click(); await sleep(1500); return true; }
-        const form = document.querySelector('form');
-        if (form && !done()) { try { form.requestSubmit ? form.requestSubmit() : form.submit(); await sleep(1500); return true; } catch (e) {} }
-        return false;
+        for (let attempt = 0; attempt < 4 && !done(); attempt++) {
+          const btn = await waitFor(exactSearchButton, 15000);
+          if (!btn) break;
+          btn.scrollIntoView({ block: 'center' });
+          btn.focus();
+          for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+            btn.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
+          btn.click();
+          // A click alone is not success: wait for navigation/results, or
+          // the exact Search button becoming disabled/gone/loading. If it
+          // is still enabled and visible, submit its form with it and retry.
+          const submitted = await waitFor(() => done() || !document.contains(btn) || btn.disabled ||
+            /searching|loading|please wait|جاري البحث/i.test((document.body || {}).innerText || ''), 4000);
+          if (submitted) return true;
+          const form = btn.form || btn.closest('form') || document.querySelector('form');
+          if (form) { try { form.requestSubmit ? form.requestSubmit(btn) : form.submit(); } catch (e) {} }
+          if (await waitFor(() => done() || !document.contains(btn) || btn.disabled, 4000)) return true;
+          await sleep(700);
+        }
+        return done();
       };
       // 1) File input (primary)
       const inp = await waitFor(() => document.querySelector('input[type=file]'));
@@ -496,9 +516,8 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await withTimeout(navigator.clipboard.write([new ClipboardItem({'image/png':png})]),3000,null);copied=true;}catch(e){}
         let stored=false;
         try{if((window.__rtGM&&window.__rtGM.set)||typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){(window.__rtGM&&window.__rtGM.set?window.__rtGM.set:GM_setValue)('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
-        try{const a=document.createElement('a');const u=URL.createObjectURL(blob);a.href=u;a.download='recu-frame-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);}catch(e){}
         goSearch();
-        toast('اتنزّل الإطار'+(stored?' وبيبحث بالصورة تلقائيًا...':(copied?' واتنسخ — الصقه في البحث':' — افتح البحث والصق الصورة')));
+        toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'اتنسخت الصورة — الصقها في البحث':'افتح البحث والصق الصورة'));
       }catch(e){toast('مقدرتش ألقط الفريم — فتحت البحث');goSearch();}
     }
     const ICON={
