@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.74
+// @version      4.9.75
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.74';
+  const RT_VERSION='4.9.75';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -112,7 +112,7 @@
   (function(){
     if(window.top!==window.self||window.__recuActionsMerged)return;window.__recuActionsMerged=true;
     const isVideo=()=>/\/video\/[^/]+/.test(location.pathname)||new URLSearchParams(location.search).has('video');
-    const performer=()=>{const a=location.pathname.replace(/^\/+|\/+$/g,'').split('/');if(a[0]==='performer'&&a[1])return decodeURIComponent(a[1]);if(a[1]==='video'&&a[0])return decodeURIComponent(a[0]);return'';};
+    const performer=()=>{const a=location.pathname.replace(/^\/+|\/+$/g,'').split('/');if(a[0]==='performer'&&a[1])return decodeURIComponent(a[1]);if(a[1]==='video'&&a[0])return decodeURIComponent(a[0]);if(a[0]&&/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i.test(a[1]||'')&&!/^(performer|performers|search|login|similar)$/i.test(a[0]))return decodeURIComponent(a[0]);return'';};
     const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
     const duration=()=>{const v=document.querySelector('video,iframe')||document.querySelector('h1');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();const m=t.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);if(m){const n=String(m[1]||0).padStart(2,'0')+':'+m[2].padStart(2,'0')+':'+m[3];if(n!=='00:00:00')return n;}}return'';};
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
@@ -346,13 +346,14 @@
     const goLast=async btn=>{if(lastBusy)return;lastBusy=true;const n=performer();const label=btn.textContent;try{const last=await findLast(n,s=>document.querySelectorAll('.recu-last-btn').forEach(b=>b.textContent=s));location.href=pageUrl(n,last);}catch(e){location.href=pageUrl(n,1);}};
     const videoEl=()=>{let best=null,area=0;document.querySelectorAll('video').forEach(v=>{const r=v.getBoundingClientRect();if(r.width>200&&r.height>100&&r.width*r.height>area){best=v;area=r.width*r.height;}});return best;};
     const anchorEl=()=>videoEl()||(()=>{let best=null,bw=400;document.querySelectorAll('img').forEach(img=>{const r=img.getBoundingClientRect();if(r.width>bw&&r.height>200){best=img;bw=r.width;}});return best;})();
-    function selectRegion(){return new Promise(resolve=>{const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(0,0,0,.2);pointer-events:auto';const sel=document.createElement('div');sel.style.cssText='position:fixed;border:2px solid #22c55e;display:none;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.45)';const tip=document.createElement('div');tip.textContent='ارسم مربع حوالين الوش — Esc للإلغاء';tip.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#22c55e;border:1px solid #22c55e;padding:6px 14px;border-radius:6px;font:13px system-ui;pointer-events:none';ov.append(sel,tip);document.body.appendChild(ov);let sx=0,sy=0,drag=false;const kill=r=>{ov.remove();document.removeEventListener('keydown',esc,true);resolve(r);};const esc=e=>{if(e.key==='Escape'){e.stopPropagation();kill(null);}};document.addEventListener('keydown',esc,true);ov.addEventListener('pointerdown',e=>{drag=true;sx=e.clientX;sy=e.clientY;tip.remove();sel.style.display='block';e.preventDefault();e.stopPropagation();},true);ov.addEventListener('pointermove',e=>{if(!drag)return;sel.style.left=Math.min(sx,e.clientX)+'px';sel.style.top=Math.min(sy,e.clientY)+'px';sel.style.width=Math.abs(e.clientX-sx)+'px';sel.style.height=Math.abs(e.clientY-sy)+'px';},true);ov.addEventListener('pointerup',e=>{drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+scrollY,R:Math.max(sx,e.clientX)+scrollX,B:Math.max(sy,e.clientY)+scrollY};if(R.R-R.L<12||R.B-R.T<12){kill(null);return;}const tab=window.open('about:blank','_blank');try{if(tab){tab.document.write('<title>CamGirlFinder</title><body style="font:16px system-ui;background:#111;color:#22c55e;padding:24px">بلقط الصورة وبجهز البحث...</body>');tab.document.close();}}catch(e){}R.tab=tab;kill(R);},true);});}
+    function selectRegion(){return new Promise(resolve=>{const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(0,0,0,.2);pointer-events:auto';const sel=document.createElement('div');sel.style.cssText='position:fixed;border:2px solid #22c55e;display:none;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.45)';const tip=document.createElement('div');tip.textContent='ارسم مربع حوالين الوش — Esc للإلغاء';tip.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#22c55e;border:1px solid #22c55e;padding:6px 14px;border-radius:6px;font:13px system-ui;pointer-events:none';ov.append(sel,tip);document.body.appendChild(ov);let sx=0,sy=0,drag=false;const kill=r=>{ov.remove();document.removeEventListener('keydown',esc,true);resolve(r);};const esc=e=>{if(e.key==='Escape'){e.stopPropagation();kill(null);}};document.addEventListener('keydown',esc,true);ov.addEventListener('pointerdown',e=>{drag=true;sx=e.clientX;sy=e.clientY;tip.remove();sel.style.display='block';e.preventDefault();e.stopPropagation();},true);ov.addEventListener('pointermove',e=>{if(!drag)return;sel.style.left=Math.min(sx,e.clientX)+'px';sel.style.top=Math.min(sy,e.clientY)+'px';sel.style.width=Math.abs(e.clientX-sx)+'px';sel.style.height=Math.abs(e.clientY-sy)+'px';},true);ov.addEventListener('pointercancel',()=>kill(null),true);ov.addEventListener('pointerup',e=>{if(!drag)return; // ignore release of camera-button click that opened overlay
+drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+scrollY,R:Math.max(sx,e.clientX)+scrollX,B:Math.max(sy,e.clientY)+scrollY};if(R.R-R.L<12||R.B-R.T<12){kill(null);return;}const tab=window.open('about:blank','_blank');try{if(tab){tab.document.write('<title>CamGirlFinder</title><body style="font:16px system-ui;background:#111;color:#22c55e;padding:24px">بلقط الصورة وبجهز البحث...</body>');tab.document.close();}}catch(e){}R.tab=tab;kill(R);},true);});}
     const canvasBlob=(c,type)=>new Promise(res=>{try{c.toBlob(b=>res(b),type||'image/jpeg',0.92);}catch(e){res(null);}});
     const withTimeout=(pr,ms,fallback)=>Promise.race([Promise.resolve(pr).catch(()=>fallback),new Promise(res=>setTimeout(()=>res(fallback),ms))]);
     const gmBlob=url=>new Promise(res=>{
       const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:null;
       if(!req)return res(null);
-      try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*'},onload:r=>res(r&&r.response&&r.response.size>500?r.response:null),onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
+      try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*'},onload:r=>{try{if(!r||(r.status&&r.status!==200))return res(null);const x=r.response;if(x&&x.size>500)return res(x);if(x&&x.byteLength>500)return res(new Blob([x]));if(typeof x==='string'&&x.length>500){const b=new Uint8Array(x.length);for(let i=0;i<x.length;i++)b[i]=x.charCodeAt(i)&255;return res(new Blob([b]));}res(null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
     });
     const fetchBlob=async url=>{
       if(!url)return null;
@@ -429,6 +430,16 @@
       const img=doc.querySelector('video[poster],img');return img?(img.getAttribute('poster')||img.getAttribute('src')):null;}catch(e){return null;}
     }
     async function captureCanvas(R){
+      // Direct decoded video frame first: never storyboard/poster when the
+      // player frame itself is available and intersects the selection.
+      const v=videoEl();
+      if(v&&v.videoWidth&&v.readyState>=2){
+        const vr=docRect(v);
+        if(Math.min(R.R,vr.right)-Math.max(R.L,vr.left)>6&&Math.min(R.B,vr.bottom)-Math.max(R.T,vr.top)>6){
+          const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+          try{c.getContext('2d').drawImage(v,0,0);const bmp=await bitmapOf(await canvasBlob(c));const b=bmp&&await cropBitmap(bmp,R,vr,getComputedStyle(v).objectFit||'fill',getComputedStyle(v),false);if(b)return b;}catch(e){}
+        }
+      }
       for(const {el,r} of sources(R)){
         const cs=getComputedStyle(el);
         const fit=el.tagName==='IMG'||el.tagName==='VIDEO'?(cs.objectFit||'fill'):'fill';
@@ -482,8 +493,9 @@
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await withTimeout(navigator.clipboard.write([new ClipboardItem({'image/png':png})]),3000,null);copied=true;}catch(e){}
         let stored=false;
         try{if((window.__rtGM&&window.__rtGM.set)||typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){(window.__rtGM&&window.__rtGM.set?window.__rtGM.set:GM_setValue)('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
+        try{const a=document.createElement('a');const u=URL.createObjectURL(blob);a.href=u;a.download='recu-frame-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);}catch(e){}
         goSearch();
-        toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'الصورة اتنسخت — الصقها في البحث':'افتح البحث والصق الصورة'));
+        toast('اتنزّل الإطار'+(stored?' وبيبحث بالصورة تلقائيًا...':(copied?' واتنسخ — الصقه في البحث':' — افتح البحث والصق الصورة')));
       }catch(e){toast('مقدرتش ألقط الفريم — فتحت البحث');goSearch();}
     }
     const ICON={
@@ -586,6 +598,14 @@
         positionCamera();
         stableChecks++;
         if(stableChecks>=2&&actionsObserver){actionsObserver.disconnect();actionsObserver=null;}
+      }else if(isVideo()){
+        // Similar + Last Recent appear immediately, before player anchor
+        // exists; camera/download stay hidden until anchored over video.
+        stableChecks=0;
+        top=makeStack('recu-actions-top');
+        if(top.dataset.rtPlaced!=='1'){top.dataset.rtPlaced='1';top.style.top='auto';top.style.bottom='24px';top.style.right='24px';top.style.display='flex';
+          const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.visibility='hidden';
+          const down=top.querySelector('.recu-down-btn');down.style.position='fixed';down.style.left='auto';down.style.visibility='hidden';}
       }else{
         stableChecks=0;
         if(top)top.remove();
@@ -631,10 +651,11 @@
     // e.g. /performer/<name>/likes) auto-show Similar too, same safe
     // delayed/spaced fetch as the play page. Not /similar itself, not
     // the performers index.
-    const isPerformerList=!isVideo&&parts[0]==='performer'&&!!parts[1]&&
-      (parts.length===2||/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i.test(parts[2]||''));
+    const listTab=/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i;
+    const isPerformerList=!isVideo&&((parts[0]==='performer'&&!!parts[1]&&(parts.length===2||listTab.test(parts[2]||'')))||
+      (!!parts[0]&&listTab.test(parts[1]||'')&&!/^(performer|performers|search|login|similar)$/i.test(parts[0])));
     const autoShow=isVideo||isPerformerList;
-    const current=(parts[0]==='performer'?parts[1]:(parts[1]==='video'?parts[0]:''))||'';
+    const current=(parts[0]==='performer'?parts[1]:(parts[1]==='video'||listTab.test(parts[1]||'')?parts[0]:''))||'';
     if(!current)return;
     const dec=v=>{try{return decodeURIComponent(v);}catch(e){return v;}};
     const me=dec(current).toLowerCase();
@@ -692,7 +713,7 @@
 
     const btns=()=>document.querySelectorAll('.recu-similar-btn');
     const label=()=>{
-      const suffix=state==='loading'?' …':state==='ready'&&accounts.size?' '+accounts.size:'';
+      const suffix=(state==='loading'||(autoShow&&state==='idle'))?' …':state==='ready'&&accounts.size?' '+accounts.size:'';
       const t='Similar <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>'+suffix;
       btns().forEach(b=>{if(b.innerHTML!==t)b.innerHTML=t;});
     };
@@ -713,14 +734,14 @@
         panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
       }
       if(!panel.isConnected)document.body.appendChild(panel);
-      const show=open&&(!isVideo||accounts.size>0||state==='loading'||state==='error');
+      const show=open; // Similar panel appears immediately; fetch stays delayed/spaced
       panel.style.display=show?'block':'none';
       if(!show){window.dispatchEvent(new Event('rt-similar-layout'));return;}
       place();window.dispatchEvent(new Event('rt-similar-layout'));
       const sig=state+'|'+[...accounts.values()].map(x=>x.name+x.thumb).join();
       if(sig===drawn)return;drawn=sig;
       panel.textContent='';
-      if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
+      if(!accounts.size){panel.textContent=(state==='loading'||state==='idle')?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
       const grid=document.createElement('div');
       grid.style.cssText='display:grid;grid-template-columns:1fr;gap:8px'; // one Similar card per row
       panel.appendChild(grid);
@@ -790,7 +811,7 @@
     }};
     if(autoShow){ // auto-show as before: panel now, fetch after page settles
       if(cacheLoad())state='ready';
-      render();document.addEventListener('DOMContentLoaded',render);[500,1500].forEach(ms=>setTimeout(render,ms));
+      render();document.addEventListener('DOMContentLoaded',render);[100,300,500,1500].forEach(ms=>setTimeout(render,ms)); // immediate panel, fetch below stays delayed
       if(state!=='ready')setTimeout(()=>{if(open&&!document.hidden&&!dialogVisible())loadForList();},2500);
     }
     window.addEventListener('resize',()=>{if(open)render();},{passive:true});
