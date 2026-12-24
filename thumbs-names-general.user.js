@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.42
+// @version      4.9.43
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.42';
+  const RT_VERSION='4.9.43';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1491,38 +1491,52 @@
         // Verify a candidate actually loads (broken poster/og used to leave
         // a blank box and block every later fallback). Storyboard grids are
         // centre-cropped to one cell so the panel shows a single frame.
-        const showCandidate=url=>new Promise(res=>{
-          if(done||tempShown||!url)return res(false);
-          let abs;try{abs=new URL(url,location.href).href;}catch(e){return res(false);}
-          if(/logo|recu-og|warning/i.test(abs))return res(false);
+        const showCandidate=url=>new Promise(res=>{let settled=false;const fin=v=>{if(!settled){settled=true;res(v);}};setTimeout(()=>fin(false),4000);
+          if(done||tempShown||!url)return fin(false);
+          let abs;try{abs=new URL(url,location.href).href;}catch(e){return fin(false);}
+          if(/logo|recu-og|warning/i.test(abs))return fin(false);
           const viaBytes=()=>{ // referrer/CORS-blocked or tainted: fetch bytes via GM
             try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
-              if(!req)return res(false);
+              if(!req)return fin(false);
               req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;
-                if(!b||b.size<500)return res(false);
-                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{window.__rpThumbUrl=abs;const g=detectGrid(im2);res(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>{window.__rpThumbUrl=abs;res(show(fr.result,false));};im2.src=fr.result;};fr.onerror=()=>res(false);fr.readAsDataURL(b);},
-                onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};
+                if(!b||b.size<500)return fin(false);
+                const fr=new FileReader();fr.onload=()=>{const im2=new Image();im2.onload=()=>{if(im2.naturalWidth<80||im2.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;const g=detectGrid(im2);fin(show(g&&g!=='tainted'?cropCentre(im2,g):fr.result,false));};im2.onerror=()=>fin(false);im2.src=fr.result;};fr.onerror=()=>fin(false);fr.readAsDataURL(b);},
+                onerror:()=>fin(false),ontimeout:()=>fin(false)});}catch(e){fin(false);}};
           const img=new Image();
-          img.onload=()=>{if(done||tempShown||!img.naturalWidth)return res(false);window.__rpThumbUrl=abs;
+          img.onload=()=>{if(done||tempShown||img.naturalWidth<80||img.naturalHeight<45)return fin(false);window.__rpThumbUrl=abs;
             const g=detectGrid(img);
             if(g==='tainted')return viaBytes();
-            try{return res(show(g?cropCentre(img,g):abs,false));}catch(e){return viaBytes();}};
+            try{return fin(show(g?cropCentre(img,g):abs,false));}catch(e){return viaBytes();}};
           img.onerror=viaBytes;
           img.src=abs;
         });
         const candidates=()=>{const out=[],seen=new Set();
-          const push=u=>{if(!u)return;try{for(const v of largerVariants(new URL(u,location.href).href))if(!seen.has(v)){seen.add(v);out.push(v);}}catch(e){}if(!seen.has(u)){seen.add(u);out.push(u);}};
-          const vv=videoEl()||v;if(vv)push(vv.poster);
+          const push=u=>{if(!u||typeof u!=='string')return;u=u.replace(/\\\//g,'/').replace(/\\u002[fF]/g,'/').trim();if(!u||/logo|recu-og|warning|avatar|icon|sprite/i.test(u))return;try{u=new URL(u,location.href).href;}catch(e){return;}if(!seen.has(u)){seen.add(u);out.push(u);}
+            // Larger variant after the original, never instead of it.
+            const big=u.replace(/(\d{2,4})x(\d{2,4})/,(m,w,h)=>+w<640?'640x360':m).replace(/_(?:160|240|320|480)(?=\.(?:jpe?g|png|webp))/i,'_640');
+            if(big!==u&&!seen.has(big)){seen.add(big);out.push(big);}};
+          const pushSrcset=v=>{if(v)String(v).split(',').forEach(part=>push(part.trim().split(/\s+/)[0]));};
+          document.querySelectorAll('video').forEach(vv=>push(vv.poster));
+          document.querySelectorAll('iframe').forEach(f=>{try{f.contentDocument&&f.contentDocument.querySelectorAll('video').forEach(vv=>push(vv.poster));}catch(e){}});
           document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],meta[property="og:image:secure_url"]').forEach(m=>push(m.content));
-          document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{try{const j=JSON.parse(sc.textContent);(Array.isArray(j)?j:[j]).forEach(o=>{if(o&&o.thumbnailUrl)push(Array.isArray(o.thumbnailUrl)?o.thumbnailUrl[0]:o.thumbnailUrl);});}catch(e){}});
+          document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{try{const j=JSON.parse(sc.textContent);(Array.isArray(j)?j:[j]).forEach(o=>{if(o&&o.thumbnailUrl)(Array.isArray(o.thumbnailUrl)?o.thumbnailUrl:[o.thumbnailUrl]).forEach(push);});}catch(e){}});
+          // Every image the page itself references, incl. lazy/srcset/background.
+          [...document.querySelectorAll('img,source')].forEach(i=>{push(i.currentSrc||i.src);pushSrcset(i.srcset);['data-src','data-original','data-lazy-src','data-thumb','data-poster'].forEach(a=>push(i.getAttribute&&i.getAttribute(a)));});
+          [...document.querySelectorAll('[style*="background"]')].forEach(el=>{const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)["']?\)/i);if(m)push(m[1]);});
           const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];
-          try{performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))).slice(-8).forEach(push);}catch(e){}
-          [...document.querySelectorAll('img')].filter(i=>{const r=i.getBoundingClientRect();return r.width>200&&r.height>100;})
-            .sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)
-            .slice(0,6).forEach(i=>push(i.currentSrc||i.src));
-          return out;};
+          try{performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)).slice(-30).reverse().forEach(push);}catch(e){}
+          // Escaped image URLs embedded in page JSON/scripts (poster/storyboard
+          // often only exist there before the player wakes).
+          try{const html=document.documentElement.innerHTML.replace(/\\\//g,'/').replace(/\\u002[fF]/g,'/');
+            const urls=html.match(/https?:\/\/[^"'\s<>]+\.(?:jpe?g|png|webp)(?:\?[^"'\s<>]*)?/gi)||[];
+            urls.filter(u=>(vid&&u.includes(vid))||/thumb|preview|storyboard|poster|snapshot/i.test(u)).slice(0,24).forEach(push);}catch(e){}
+          // This video's own images first, then the rest.
+          return out.sort((a,b)=>((vid&&b.includes(vid))?1:0)-((vid&&a.includes(vid))?1:0)).slice(0,40);};
         const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth){window.__rpThumbUrl=abs;res(true);}else res(false);};i.onerror=()=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(false);req({method:'GET',url:abs,responseType:'blob',timeout:6000,onload:r=>{const b=r&&r.response;if(b&&b.size>500){window.__rpThumbUrl=abs;res(true);}else res(false);},onerror:()=>res(false),ontimeout:()=>res(false)});}catch(e){res(false);}};i.src=abs;});
-        const fallback=async()=>{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}};
+        let fbBusy=false,fbTries=0;const fallback=async()=>{if(fbBusy||done||tempShown)return;fbBusy=true;try{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}}finally{fbBusy=false;}
+          // Poster/resources often appear only after the player wakes: keep
+          // retrying while the panel is open instead of one shot at click.
+          if(!done&&!tempShown&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
         window.__rpThumbRegister=()=>window.__rpThumbUrl?Promise.resolve(window.__rpThumbUrl):fallback().then(()=>window.__rpThumbUrl||'');
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
