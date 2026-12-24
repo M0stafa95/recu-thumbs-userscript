@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.32
+// @version      4.9.33
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.32';
+  const RT_VERSION='4.9.33';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1455,7 +1455,7 @@
     const u = String(url || '').toLowerCase();
     if (!u || u.startsWith('data:')) return -999;
     let s = bonus || 0;
-    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|rcoin|r_coins/.test(u)) return -999;
+    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|rcoin|r_coins|no[-_]?image|no[-_]?thumb|default[-_]?thumb/.test(u)) return -999;
     if (/avatar/.test(u)) s -= 35; // usable last-resort fallback
     if (/thumb|preview|poster|cover|snapshot|screen/.test(u)) s += 30;
     if (/\.(jpe?g|png|webp)(\?|$)/.test(u)) s += 10;
@@ -2034,9 +2034,14 @@
                     skinCentre:stats(x0+w*0.3|0,y0+h*0.25|0,x0+w*0.7|0,y0+h*0.75|0).skin
                   };
                 };
+                // Orange site logo/placeholder: saturated orange field with
+                // giant pale letters. It survived before when it arrived as
+                // a small single image under the old 0.22 threshold, or when
+                // the sheet-wide orange share stayed under 0.18.
+                const isLogo=(t)=>t.orange>0.08||(t.orange>0.04&&t.white>0.08)||(t.dom>0.42&&t.hues<=5&&t.orange>0.02);
                 if(img.naturalWidth<640||img.naturalHeight/img.naturalWidth>0.85){
                   const t=stats(0,0,W,H),sc=scoreTile(t,1,1,extraOf(0,0,W,H));
-                  return {single:true,score:sc,quality:sc>35,logo:t.orange>0.22||(t.dom>0.55&&t.hues<=3)};
+                  return {single:true,score:sc,quality:sc>35,logo:isLogo(t)};
                 }
                 let best=null;
                 for(let row=0;row<4;row++)for(let col=0;col<4;col++){
@@ -2045,7 +2050,7 @@
                   if(!best||sc>best.score)best={col,row,score:sc};
                 }
                 const sheet=stats(0,0,W,H);
-                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>35,logo:sheet.orange>0.18};
+                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>35,logo:isLogo(sheet)};
               }catch(e){return null;} // tainted: caller fetches bytes, never auto-accepts
             };
             const loadCardImg=(src,cors)=>new Promise((resolve)=>{
@@ -2092,22 +2097,25 @@
               const got=await trySrc(src);
               if(!got||got.pick.logo)continue; // logo/placeholder never shown, next candidate (profile)
               if(got.pick.quality){got.show();loaded=true;break;}
-              // Hard-rejected sheets (logo/empty-room/close, score -1) and
-              // unanalyzable ones (-2) are never fallback: that fallback is
-              // what put 15 orange-logo and empty-room cards on screen.
-              if(got.pick.single){if(!fallbackSingle)fallbackSingle=got;}
+              // Hard-rejected (logo/empty-room/close, score -1) and
+              // unanalyzable (-2) candidates are never fallback, single or
+              // sheet: accepting a rejected single image here is what kept
+              // orange-logo cards on screen and blocked the profile step.
+              if(got.pick.single){if(got.pick.score>0&&(!fallbackSingle||got.pick.score>fallbackSingle.pick.score))fallbackSingle=got;}
               else if(got.pick.score>0&&(!fallback||got.pick.score>fallback.pick.score))fallback=got;
             }
             if(!loaded){
               // Transition to profile: live/profile image by name when every
-              // recording sheet was rejected and no single candidate existed.
-              if(!fallbackSingle){
+              // recording candidate was rejected (logo included) or only a
+              // weak single survived; keep whichever scores better. A
+              // rejected/unanalyzable profile image is never shown either.
+              if(!fallbackSingle||fallbackSingle.pick.score<=20){
                 for(const v of nameVariants(name,href)){
                   for(const u of ['https://thumb.live.mmcdn.com/ri/','https://thumb.live.mmcdn.com/riw/']){
                     const got=await trySrc(u+encodeURIComponent(v)+'.jpg');
-                    if(got&&got.pick.single&&!got.pick.logo){fallbackSingle=got;break;}
+                    if(got&&got.pick.single&&!got.pick.logo&&got.pick.score>0&&(!fallbackSingle||got.pick.score>fallbackSingle.pick.score))fallbackSingle=got;
                   }
-                  if(fallbackSingle)break;
+                  if(fallbackSingle&&fallbackSingle.pick.score>20)break;
                 }
               }
               const last=fallbackSingle||fallback;
@@ -2120,7 +2128,10 @@
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
             if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
-            else { box.classList.add('rt-empty'); box.textContent = 'الحساب فاضي'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
+            // «الحساب فاضي» is only for confirmed no-video accounts (above);
+            // a has-videos card whose images all failed is black «لا صورة»,
+            // never an orange logo or a false empty label.
+            else { box.classList.add('rt-empty'); box.textContent = 'لا صورة'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
           }
           update();
         }
@@ -2141,7 +2152,7 @@
     setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
       if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
         if(card.dataset.sex==='pending')card.dataset.sex='unknown';
-        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent)){b.classList.add('rt-empty');b.textContent='الحساب فاضي';} } }
+        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent)){b.classList.add('rt-empty');b.textContent='لا صورة';} } }
       if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },20000);
     return true;
   }
