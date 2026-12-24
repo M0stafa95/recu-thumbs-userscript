@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.57
+// @version      4.9.58
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.57';
+  const RT_VERSION='4.9.58';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -120,46 +120,61 @@
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');return d.slice(0,2)+':'+d.slice(2,4)+':'+d.slice(4,6);};const normalizeTime=v=>{const m=String(v||'').match(/^(\d{2}):(\d{2}):(\d{2})$/);if(!m)return v;let t=Math.min(359999,(+m[1])*3600+(+m[2])*60+(+m[3]));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};
     const sizeBytes=async durSec=>{
       const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
-      const gmGet=u=>new Promise(res=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,onload:r=>res(r&&r.status<400?String(r.responseText||''):''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});
+      const gmGet=u=>new Promise(res=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,headers:{Referer:location.href},onload:r=>res(r&&r.status<400?String(r.responseText||''):''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});
       // GM first: plain fetch to the CDN playlist is CORS/protection
       // blocked and a resolved-but-not-ok fetch used to return ''
       // with no GM retry, so no size ever appeared (2026-12-24).
       const get=async u=>{const viaGm=await gmGet(u);if(viaGm)return viaGm;try{const r=await fetch(u,{credentials:'include'});return r.ok?await r.text():'';}catch(e){return '';}};
-      const head=u=>new Promise(res=>{const done=n=>res(n||0);if(gm){try{gm({method:'HEAD',url:u,timeout:8000,onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);done(m?+m[1]:0);},onerror:()=>done(0),ontimeout:()=>done(0)});return;}catch(e){}}fetch(u,{method:'HEAD',credentials:'include'}).then(r=>done(+r.headers.get('content-length')||0)).catch(()=>done(0));});
+      const head=u=>new Promise(res=>{const done=n=>res(n||0);if(gm){try{gm({method:'HEAD',url:u,timeout:8000,headers:{Referer:location.href},onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);done(m?+m[1]:0);},onerror:()=>done(0),ontimeout:()=>done(0)});return;}catch(e){}}fetch(u,{method:'HEAD',credentials:'include'}).then(r=>done(+r.headers.get('content-length')||0)).catch(()=>done(0));});
       const unesc=t=>String(t||'').replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/').replace(/&amp;/g,'&').replace(/\\u0026/g,'&');
       // The site's own download menu prints exact sizes per quality
       // ("Download 720p (8.6 GB)"); that beats any playlist maths.
       const menuSize=()=>{let best=0;const scan=t=>{for(const m of String(t||'').matchAll(/(?:1080p|720p|480p|360p|full\s*hd|hd|sd)[^0-9]{0,24}([\d]+(?:[.,]\d+)?)\s*(GB|MB)/gi)){const n=parseFloat(m[1].replace(',','.'))*(/gb/i.test(m[2])?1000000000:1000000);if(n>best)best=n;}};try{scan(document.body?document.body.innerText:'');scan(unesc(document.documentElement.innerHTML));}catch(e){}return Math.round(best);};
-      const discover=()=>{const found=new Set();const add=u=>{if(u&&String(u).includes('.m3u8'))found.add(String(u));};
-        try{performance.getEntriesByType('resource').forEach(e=>add(e.name));}catch(e){}
-        document.querySelectorAll('video,source').forEach(v=>{add(v.currentSrc||v.src);});
-        document.querySelectorAll('iframe').forEach(f=>{try{const w=f.contentWindow;if(w){w.performance.getEntriesByType('resource').forEach(e=>add(e.name));w.document.querySelectorAll('video,source').forEach(v=>add(v.currentSrc||v.src));add(unesc(w.document.documentElement.innerHTML).match(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/i)?.[0]);}}catch(e){}});
+      // Signed playlist URLs carry their token in the query; a variant
+      // or segment line inside a master/media playlist usually does
+      // not repeat it, so a plain resolve fetches an unsigned URL and
+      // the CDN answers 403 -- the master then looks unusable and the
+      // panel fell back to the direct low variant (237.3MB live).
+      const withToken=(uri,base)=>{try{const u=new URL(uri,base),b=new URL(base);if(!u.search&&b.search)u.search=b.search;return u.href;}catch(e){return uri;}};
+      const diag={candidates:0,trusted:0,masterSeen:0,fetchEmpty:0,notM3u8:0,variantFetchEmpty:0,sampleFailed:0};
+      const discover=()=>{const trusted=new Set(),htmlFound=new Set();
+        const addT=u=>{if(u&&String(u).includes('.m3u8'))trusted.add(String(u));};
+        const addH=u=>{if(u&&String(u).includes('.m3u8')&&!trusted.has(String(u)))htmlFound.add(String(u));};
+        try{performance.getEntriesByType('resource').forEach(e=>addT(e.name));}catch(e){}
+        document.querySelectorAll('video,source').forEach(v=>{addT(v.currentSrc||v.src);});
+        document.querySelectorAll('iframe').forEach(f=>{try{const w=f.contentWindow;if(w){w.performance.getEntriesByType('resource').forEach(e=>addT(e.name));w.document.querySelectorAll('video,source').forEach(v=>addT(v.currentSrc||v.src));addT(unesc(w.document.documentElement.innerHTML).match(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/i)?.[0]);}}catch(e){}});
         const html=unesc(document.documentElement.innerHTML);
-        for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))add(m[0]);
-        for(const m of html.matchAll(/["']([^"'\s<>]+\.m3u8[^"'\s<>]*)["']/gi)){try{add(new URL(m[1],location.href).href);}catch(e){}}
-        return [...found];};
-      const sampleSegs=async(lines,base,total)=>{const segs=[];let d=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){d=+m[1];const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri)segs.push({uri:new URL(uri,base).href,dur:d});}}
+        for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))addH(m[0]);
+        for(const m of html.matchAll(/["']([^"'\s<>]+\.m3u8[^"'\s<>]*)["']/gi)){try{addH(new URL(m[1],location.href).href);}catch(e){}}
+        // Trusted (actually loaded by the player) first: the old
+        // slice(-8) over one merged set let related-video playlists
+        // scraped from page HTML push the real master out of the
+        // evaluated window entirely.
+        diag.trusted=trusted.size;diag.candidates=trusted.size+htmlFound.size;
+        return [...trusted,...htmlFound];};
+      const sampleSegs=async(lines,base,total)=>{const segs=[];let d=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){d=+m[1];const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri)segs.push({uri:withToken(uri,base),dur:d});}}
         if(!segs.length||total<=0)return 0;
         // Spread samples (start/middle/end): first segments alone
         // overstate a low-bitrate file (intro runs hotter).
         const picks=[...new Set([0,Math.floor(segs.length/4),Math.floor(segs.length/2),Math.floor(3*segs.length/4),segs.length-1])].map(i=>segs[i]);
         let bytes=0,secs=0,ok=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;ok++;}}
         return ok>=3&&secs?Math.round(bytes/secs*total):0;};
-      const fromPlaylist=async u=>{const txt=await get(u);if(!txt.includes('#EXTM3U'))return null;const lines=txt.split(/\r?\n/);
+      const fromPlaylist=async u=>{const txt=await get(u);if(!txt){diag.fetchEmpty++;return null;}if(!txt.includes('#EXTM3U')){diag.notM3u8++;return null;}const lines=txt.split(/\r?\n/);
         // Master playlist: rank variants the way the engine/app estimator
         // do (highest bandwidth), but rank on PEAK when present so an
         // AVERAGE-BANDWIDTH variant is not compared unfairly against a
         // peak-only one. Estimate still uses average or segment sampling.
-        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i),res=lines[i].match(/RESOLUTION=(\d+)x(\d+)/i);const rank=peak?+peak[1]:(avg?+avg[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(rank&&uri&&(!best||rank>best.rank))best={rank,avg:avg?+avg[1]:0,label:res?res[2]+'p':'',uri:new URL(uri,u).href};}
-        if(best){const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
-          if(best.avg&&dur)return{bytes:Math.round(best.avg*dur/8),master:true,label:best.label};
+        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i),res=lines[i].match(/RESOLUTION=(\d+)x(\d+)/i);const rank=peak?+peak[1]:(avg?+avg[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(rank&&uri&&(!best||rank>best.rank))best={rank,avg:avg?+avg[1]:0,label:res?res[2]+'p':'',uri:withToken(uri,u)};}
+        if(best){diag.masterSeen++;const media=await get(best.uri);if(!media)diag.variantFetchEmpty++;const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
+          if(best.avg&&dur)return{bytes:Math.round(best.avg*dur/8),master:true,source:'master',label:best.label,bw:best.avg};
           // Peak BANDWIDTH alone overstates ~3x; sample real segments
           // of the SAME highest variant the engine downloads.
-          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return{bytes:sampled,master:true,label:best.label};
+          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return{bytes:sampled,master:true,source:'master-sampled',label:best.label,bw:best.rank};diag.sampleFailed++;
           return null;} // peak BANDWIDTH alone overstates ~3x: no size beats a wrong size
         const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
         const sampled=await sampleSegs(lines,u,total>0?total:durSec);
-        return sampled?{bytes:sampled,master:false,label:''}:null;};
+        if(!sampled)diag.sampleFailed++;return sampled?{bytes:sampled,master:false,source:'direct',label:'',bw:0}:null;};
+      const finish=r=>{try{console.info('[RecuDown size]',r?r.source:'none',r&&r.label||'',r&&r.bw?Math.round(r.bw/10000)/100+'Mbps':'',r?r.bytes:0,JSON.stringify(diag));}catch(e){}return r;};
       try{
         // Playlist (average/sampled) first: the menu scan reads the whole
         // page and can match another video's quality size, and which
@@ -173,21 +188,21 @@
         const tried=new Map();let bestDirect=null;
         for(let attempt=0;attempt<14;attempt++){
           let bestMaster=null;
-          for(const u of discover().slice(-8).reverse()){
+          for(const u of discover().slice(0,16)){
             if((tried.get(u)||0)>=3)continue;tried.set(u,(tried.get(u)||0)+1);
             const r=await fromPlaylist(u);if(!r||!r.bytes)continue;
             if(r.master){if(!bestMaster||r.bytes>bestMaster.bytes)bestMaster=r;}
             else if(!bestDirect||r.bytes>bestDirect.bytes)bestDirect=r;
           }
-          if(bestMaster)return bestMaster;
-          if(bestDirect&&attempt>=5)return bestDirect;
-          if(attempt>=5){const m2=menuSize();if(m2&&!bestDirect)return{bytes:m2,master:false,label:''};}
+          if(bestMaster)return finish(bestMaster);
+          if(bestDirect&&attempt>=11)return finish(bestDirect);
+          if(attempt>=11){const m2=menuSize();if(m2&&!bestDirect)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});}
           await new Promise(r=>setTimeout(r,700));
         }
-        if(bestDirect)return bestDirect;
-        const m2=menuSize();if(m2)return{bytes:m2,master:false,label:''};
+        if(bestDirect)return finish(bestDirect);
+        const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});
       }catch(e){}
-      return null;};
+      return finish(null);};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
@@ -214,7 +229,7 @@
       wrap.appendChild(card);document.body.appendChild(wrap);
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
-      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(r=>{const b=r&&r.bytes?r.bytes:0;window.__rpSizeBytes=b;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b)+(r.label?'  ·  '+r.label:'');return b;});
+      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(r=>{const b=r&&r.bytes?r.bytes:0;window.__rpSizeBytes=b;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b)+(r.label?'  ·  '+r.label:'')+(r.bw?'  ·  '+(Math.round(r.bw/10000)/100)+' Mbps':'')+(r.source?'  ·  '+r.source:'');return b;});
       // One real frame of this video, never the storyboard grid. The player
       // often has no decoded frame at click time (poster only), so keep
       // retrying on media events + polling, and nudge loading (muted,
