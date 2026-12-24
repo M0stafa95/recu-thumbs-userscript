@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.53
-// @description  Buttons only: RecuDown panel (docks and pushes page), Similar, Last Recent, Camera. No hiding/grid/filter modifications.
+// @version      4.9.54
+// @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
 // @run-at       document-start
@@ -22,11 +22,12 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.53';
+  const RT_VERSION='4.9.54';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
+  if (IS_RECU && /^\/performers(\/|$)/.test(location.pathname) && !window.__rtCardsSeparate) { window.__rtCardsSeparate = true; window.__rtCardsClaimedByMain = true; }
 
 
   // CamGirlFinder: receive frame captured by Camera button, upload + search.
@@ -678,4 +679,1167 @@
     setInterval(tick,700);
   })();
 
+
+  // ===== Performer cards module (point 4, integrated v4.9.54) =====
+  // Runs ONLY on performers index pages; video page code above untouched.
+  (function rtCardsModule() {
+    if (!IS_RECU || !/^\/performers(\/|$)/.test(location.pathname)) return;
+    if (window.__rtCardsMain) return;
+    // Old separate cards script already built its grid: do not double-run.
+    // (Mostafa: disable the old separate script; main now carries cards.)
+    if (!window.__rtCardsClaimedByMain && document.querySelector('.rt-grid:not([data-rt-main])')) return;
+    window.__rtCardsMain = true;
+
+  function likedRedirect() { return false; }
+
+  const CACHE_KEY = 'performer-info-cache-v11' // v11: drop false empty/solid thumbs; most-viewed source; // v10: drop v9 false noRecordings/failed thumbs (black cards with videos)
+  const CACHE_TTL = 7 * 24 * 3600 * 1000;
+  const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
+
+  // === PURE START ===
+  function normalizeSexValue(v) {
+    v = String(v || '').toLowerCase().trim().replace(/^(a|an|the)\s+/, '');
+    if (/^(f|female|woman|women|girl|girls)$/.test(v)) return 'female';
+    if (/^(m|male|man|men|boy|boys|gay)$/.test(v)) return 'male';
+    if (/^(c|couple|couples|duo)$/.test(v)) return 'couple';
+    if (/^(t|trans|transgender|transsexual|shemale|ladyboy)$/.test(v)) return 'trans';
+    if (/\bcouples?\b|\bduo\b/.test(v)) return 'couple';
+    if (/\btrans(?:gender|sexual)?\b|\bshemale\b|\bladyboy\b/.test(v)) return 'trans';
+    if (/\bfemale\b|\bwoman\b|\bwomen\b|\bgirls?\b/.test(v)) return 'female';
+    if (/\bmale\b|\bman\b|\bmen\b|\bboys?\b/.test(v)) return 'male';
+    return 'unknown';
+  }
+  function parseSex(text) {
+    let t = String(text || '')
+      .replace(/&quot;/gi, '"').replace(/&#0?34;/g, '"')
+      .replace(/&amp;/gi, '&').replace(/\\\//g, '/')
+      .replace(/\\u0022/gi, '"');
+    // 1) JSON / JS object fields: "gender":"male", sex:'f', category: "couple"
+    let m;
+    const jsonRe = /["']?(?:performer[_-]?type|gender|sex|category|type)["']?\s*[:=]\s*["']([A-Za-z][A-Za-z ]{0,24})["']/gi;
+    while ((m = jsonRe.exec(t))) {
+      const v = normalizeSexValue(m[1]);
+      if (v !== 'unknown') return v;
+    }
+    // 2) HTML attributes: data-gender="male", data-sex='f', gender="female"
+    const attrRe = /\b(?:data-(?:gender|sex|category|type|performer-type)|gender|sex|category)\s*=\s*["']([A-Za-z][A-Za-z ]{0,24})["']/gi;
+    while ((m = attrRe.exec(t))) {
+      const v = normalizeSexValue(m[1]);
+      if (v !== 'unknown') return v;
+    }
+    // 3) Labelled text: Sex: A Man / Gender - Female / Category: Couple
+    const labelRe = /(?:Sex|Gender|Category)\s*[:\-–]\s*(?:<[^>]+>\s*)*["']?((?:a\s+|an\s+)?[A-Za-z][A-Za-z ]{0,24})/gi;
+    while ((m = labelRe.exec(t))) {
+      const v = normalizeSexValue(m[1]);
+      if (v !== 'unknown') return v;
+    }
+    // 4) Explicit phrases only (never nav type: links, which list all types)
+    m = t.match(/\b(?:is|as)\s+an?\s+(female|male|trans(?:gender)?|couple)\s+(?:performer|model|cam\s*model)\b/i)
+      || t.match(/\b(female|male|trans(?:gender)?|couple)\s+(?:performer|model)\b/i);
+    if (m) return normalizeSexValue(m[1]);
+    return 'unknown';
+  }
+  function indexHasPerformer(html, name) {
+    // Verified live 2026-12-21: type:+search: filtering works, search
+    // results link as /performer/<name>?block=performers, BUT every index
+    // page also carries a Trending Performers section with plain
+    // /performer/<name> links. Matching those would classify a trending
+    // performer as the first type queried (male). So only search-result
+    // links (?block=performers) count; anything else is not evidence.
+    const want = String(name || '').toLowerCase();
+    const re = /href\s*=\s*["']([^"']*\/performer\/([^/"'?#]+)\?[^"']*\bblock=performers\b[^"']*)["']/gi;
+    let m;
+    while ((m = re.exec(String(html || '')))) {
+      let got = m[2];
+      try { got = decodeURIComponent(got); } catch (e) {}
+      if (got.toLowerCase() === want) return true;
+    }
+    return false;
+  }
+
+  function displayName(raw) {
+    let s = String(raw || '');
+    try { s = decodeURIComponent(s); } catch (e) {}
+    return s.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ').trim();
+  }
+
+  function nameFromHref(href) {
+    let path;
+    try { path = new URL(href, 'https://example.invalid').pathname; }
+    catch (e) { return ''; }
+    const seg = path.split('/').filter(Boolean);
+    for (let i = seg.length - 1; i >= 0; i--) {
+      const s = seg[i];
+      if (/^\d+$/.test(s)) continue;
+      if (/^(play|video|videos|watch|profile|performer|model|user|channel|page)$/i.test(s)) continue;
+      return displayName(s);
+    }
+    return '';
+  }
+
+  function thumbScore(url, bonus) {
+    const u = String(url || '').toLowerCase();
+    if (!u || u.startsWith('data:')) return -999;
+    let s = bonus || 0;
+    if (/logo|icon|sprite|placeholder|favicon|recu-og|og-image|og_image|generic|chaturbate|rcoin|r_coins/.test(u)) return -999;
+    if (/avatar/.test(u)) s -= 35; // usable last-resort fallback
+    if (/thumb|preview|poster|cover|snapshot|screen/.test(u)) s += 30;
+    if (/\.(jpe?g|png|webp)(\?|$)/.test(u)) s += 10;
+    if (/\.(svg|gif)(\?|$)/.test(u)) s -= 50;
+    return s;
+  }
+  function parseViewCount(text) {
+    const t = String(text || '');
+    const m = t.match(/(?:\u{1F441}|views?|watched)\D{0,12}([\d][\d,.\s]*\s*[KMB]?)/iu)
+      || t.match(/([\d][\d,.]*\s*[KMB]?)\s*(?:views?|watched)/i);
+    if (!m) return -1;
+    let v = m[1].replace(/[\s,]/g, '');
+    const mult = /K$/i.test(v) ? 1e3 : /M$/i.test(v) ? 1e6 : /B$/i.test(v) ? 1e9 : 1;
+    v = parseFloat(v.replace(/[KMB]$/i, ''));
+    return isNaN(v) ? -1 : Math.round(v * mult);
+  }
+  function parseSuggestionNames(html, limit) {
+    const out=[]; const seen=new Set();
+    const re=/href\s*=\s*["'][^"']*\/performer\/([^/"'?#]+)\?[^"']*\bblock=performers\b[^"']*["']/gi;
+    let m; while((m=re.exec(String(html||'')))){ let n=m[1]; try{n=decodeURIComponent(n);}catch(e){}
+      const k=n.toLowerCase(); if(k!=='request'&&!seen.has(k)){seen.add(k);out.push(n);} if(out.length>=(limit||8))break; }
+    return out;
+  }
+  function nameVariants(name, href) {
+    const out=[]; const seen=new Set();
+    const add=(v)=>{ v=String(v||'').trim(); const k=v.toLowerCase(); if(v&&!seen.has(k)){seen.add(k);out.push(v);} };
+    let slug='';
+    try { const m=new URL(href||'','https://example.invalid').pathname.match(/\/performer\/([^/]+)/); if(m) slug=decodeURIComponent(m[1]); } catch(e){}
+    for (const base of [slug, name]) {
+      if(!base) continue;
+      add(base); add(base.replace(/\s+/g,'_')); add(base.replace(/_/g,' '));
+      add(base.replace(/\s+/g,'_')+'_'); add(base.replace(/_+$/,''));
+      add(base.replace(/\s+/g,'_').replace(/_+$/,'')+'_');
+    }
+    return out;
+  }
+
+  function chooseThumbPages(pages){ // most-viewed first, then main, then likes
+    const rank={views:0,main:1,likes:2};
+    return pages.filter(p=>p.ok&&p.an.hasRecordings&&p.an.thumbs.length)
+      .sort((a,b)=>(rank[a.kind]??3)-(rank[b.kind]??3));
+  }
+  function isConfirmedEmpty(pages,name){
+    if(pages.some(p=>p.ok&&p.an.noRecText)) return true;
+    const fetched=pages.filter(p=>p.ok);
+    const kinds=new Set(fetched.map(p=>p.kind));
+    if(!(kinds.has('views')&&kinds.has('likes'))) return false;
+    if(fetched.some(p=>p.an.hasRecordings)) return false;
+    const n=String(name||'').toLowerCase();
+    return fetched.every(p=>!n||String(p.text||'').toLowerCase().includes(n));
+  }
+  function filterKeep(sex){ return sex==='female'||sex==='couple'||sex==='unknown'||!sex; }
+  function isSolidImage(stddev){ return stddev<8; }
+  // === PURE END ===
+
+  let cacheObj = (() => {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); }
+    catch (e) { return {}; }
+  })();
+  let cacheTimer = null;
+  function readCache() { return cacheObj; }
+  function writeCache(cache) {
+    cacheObj = cache;
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      try {
+        const names = Object.keys(cacheObj);
+        if (names.length > 3000) {
+          names.sort((a, b) => (cacheObj[a].ts || 0) - (cacheObj[b].ts || 0));
+          for (const n of names.slice(0, names.length - 3000)) delete cacheObj[n];
+        }
+        localStorage.setItem(CACHE_KEY, JSON.stringify(cacheObj));
+      } catch (e) {}
+    }, 400);
+  }
+
+  // Seed sex values cached by the old separate filter script (v1 cache).
+  try {
+    const oldSex = Object.assign({}, JSON.parse(localStorage.getItem('performer-info-cache-v1') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v3') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v5') || '{}'), JSON.parse(localStorage.getItem('performer-info-cache-v6') || '{}'));
+    for (const [n, v] of Object.entries(oldSex)) {
+      if (!v || typeof v !== 'object') continue;
+      if (!cacheObj[n] && !v.noRecordings) cacheObj[n] = Object.assign({}, v);
+      else if (v.sex && v.sex !== 'unknown' && (!cacheObj[n].sex || cacheObj[n].sex === 'unknown')) {
+        cacheObj[n] = Object.assign({}, cacheObj[n], { sex: v.sex, ts: cacheObj[n].ts || v.ts || Date.now() });
+      }
+    }
+  } catch (e) {}
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let generation = 0; // bumped on AJAX URL change; stale workers stop
+
+  function collectThumbs(doc, html, name) {
+    const found = new Map();
+    const add = (url, bonus) => {
+      if (!url) return;
+      url = String(url).trim().replace(/&amp;/g, '&');
+      if (!url || url.startsWith('data:')) return;
+      try { url = new URL(url, location.origin).href; } catch (e) { return; }
+      const low = url.toLowerCase();
+      if (/\/flags\/|favicon|recu-og|og-image|\.svg(\?|$)/.test(low)) return;
+      const score = thumbScore(url, bonus);
+      if (score <= -50) return;
+      if (!found.has(url) || found.get(url) < score) found.set(url, score);
+    };
+    const addFrom = (root, bonus) => {
+      if (!root || !root.querySelectorAll) return;
+      const nodes = [root, ...root.querySelectorAll('img,video,[style*="background"],[data-thumb],[data-poster],[data-preview],[data-image],[data-src]')];
+      for (const n of nodes) {
+        if (!n.getAttribute) continue;
+        // Lazy-load attributes hold the real image; plain src is often the
+        // site placeholder (the black "R" card), so rank them higher.
+        add(n.getAttribute('data-src'), bonus + 30);
+        add(n.getAttribute('data-lazy'), bonus + 30);
+        add(n.getAttribute('data-original'), bonus + 30);
+        add(n.getAttribute('data-thumb'), bonus + 30);
+        add(n.getAttribute('data-poster'), bonus + 30);
+        add(n.getAttribute('data-preview'), bonus + 30);
+        add(n.getAttribute('data-image'), bonus + 30);
+        add(n.getAttribute('poster'), bonus + 25);
+        const ss = n.getAttribute('srcset') || n.getAttribute('data-srcset');
+        if (ss) {
+          const parts = ss.split(',').map((x) => x.trim().split(/\s+/)).filter((x) => x[0]);
+          parts.sort((a, b) => (parseInt(b[1]) || 0) - (parseInt(a[1]) || 0));
+          if (parts[0]) add(parts[0][0], bonus + 28);
+        }
+        const style = n.getAttribute('style') || '';
+        const m = style.match(/url\(["']?([^"')]+)["']?\)/);
+        if (m) add(m[1], bonus + 26);
+        add(n.getAttribute('src'), bonus);
+      }
+    };
+    // Most-viewed recording first: find each recording card, parse its view
+    // count (eye icon / "views" near the thumb), rank its thumb by views.
+    // A single recording naturally wins; no view data -> falls through below.
+    const seenCards = new Set();
+    for (const a of doc.querySelectorAll('a[href*="/video"],a[href*="/recording"],a[href*="/watch"],a[href*="/play/"],a[href*="/clip"]')) {
+      let el = a;
+      for (let depth = 0; el && depth < 6; depth++, el = el.parentElement) {
+        if (!el.querySelector || !el.querySelector('img')) continue;
+        const views = parseViewCount(el.textContent || '');
+        if (views >= 0 && !seenCards.has(el)) {
+          seenCards.add(el);
+          addFrom(el, 1000 + Math.log10(views + 1) * 200);
+          break;
+        }
+      }
+      if (seenCards.size >= 60) break;
+    }
+    // Recording cards first: climb from each video link, collecting from the
+    // link itself and its ancestors (thumbnail is often a sibling/background).
+    const videoLinks = [...doc.querySelectorAll(
+      'a[href*="/video"],a[href*="/recording"],a[href*="/watch"],a[href*="/play/"],a[href*="/clip"]'
+    )].slice(0, 8);
+    videoLinks.forEach((a, i) => {
+      let el = a;
+      for (let depth = 0; el && depth < 4; depth++, el = el.parentElement) {
+        addFrom(el, 80 - i * 5 - depth * 8);
+      }
+    });
+    // Always scan body images too: Recordings thumbs may not be inside a
+    // recognisable video link (aniellia_shine case). Lower bonus keeps
+    // recording-card images ranked first.
+    addFrom(doc.body, -20);
+    const urls = String(html || '').replace(/\\\//g, '/').replace(/&quot;/g, '"').match(/https?:\/\/[^\s"'<>)\\]+?\.(?:jpe?g|png|webp)(?:\?[^\s"'<>)\\]*)?/gi) || [];
+    for (const u of urls) add(u, 1);
+    // og:image last: on archive sites it is usually the generic site logo.
+    const og = doc.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+    if (og) add(og.getAttribute('content'), -30);
+    const ranked = [...found.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    // Chaturbate live-thumb fallback by performer name (archive names may be
+    // offline; the loader below rejects it if it does not return an image).
+    if (/recutrans|recurbate|recu\.me/i.test(location.hostname) && name) {
+      for (const v of nameVariants(name, '')) {
+        ranked.push('https://thumb.live.mmcdn.com/ri/' + encodeURIComponent(v) + '.jpg');
+        ranked.push('https://thumb.live.mmcdn.com/riw/' + encodeURIComponent(v) + '.jpg');
+      }
+    }
+    return [...new Set(ranked)].slice(0, 12);
+  }
+
+  function analyzePage(doc, html, name) {
+    const text = (doc.body ? doc.body.textContent : html) || '';
+    const recLinks = doc.querySelectorAll('a[href*="/video"],a[href*="/recording"],a[href*="/watch"],a[href*="/play/"],a[href*="/clip"]');
+    const noRec = /no recordings available|no recordings found/i.test(text);
+    return { thumbs: collectThumbs(doc, html, name), hasRecordings: recLinks.length > 0 && !noRec, noRecText: noRec, text: text.slice(0,4000) };
+  }
+  async function fetchDoc(url) {
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 12000);
+        const res = await fetch(url, { credentials: 'same-origin', signal: ctrl.signal });
+        clearTimeout(to);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const html = await res.text();
+        if (html.length <= 500) throw new Error('short html');
+        return { html, doc: new DOMParser().parseFromString(html, 'text/html') };
+      } catch (e) {
+        lastErr = e;
+        if (attempt < 2) await sleep(700 * 2 ** attempt + Math.random() * 400);
+      }
+    }
+    throw lastErr;
+  }
+  function performerBase(href, name) {
+    try {
+      const u = new URL(href, location.origin);
+      const m = u.pathname.match(/^(\/performer\/[^/]+)/);
+      if (m) return location.origin + m[1];
+    } catch (e) {}
+    return location.origin + '/performer/' + encodeURIComponent(name);
+  }
+
+  // Strong sex fallback: exact-name lookup in the site's own type index.
+  // Order male/trans first (the ones the filter must hide), then
+  // female/couple; stop at first exact /performer/<name> match.
+  const sexLookupPromises = {};
+  async function lookupSexByTypeIndex(name) {
+    if (!/recutrans|recurbate|recu\.me/i.test(location.hostname)) return 'unknown';
+    if (!sexLookupPromises[name]) {
+      sexLookupPromises[name] = (async () => {
+        for (const type of ['male', 'trans', 'female', 'couple']) {
+          try {
+            const url = location.origin + '/performers/page/1/type:' + type +
+              '/period:all/search:' + encodeURIComponent(name);
+            const ctrl = new AbortController();
+            const to = setTimeout(() => ctrl.abort(), 10000);
+            const r = await fetch(url, { credentials: 'same-origin', signal: ctrl.signal });
+            clearTimeout(to);
+            if (!r.ok) continue;
+            const html = await r.text();
+            if (indexHasPerformer(html, name)) return type;
+          } catch (e) {}
+        }
+        return 'unknown';
+      })().finally(() => { delete sexLookupPromises[name]; });
+    }
+    return sexLookupPromises[name];
+  }
+  async function resolveSex(name, mainHtml) {
+    let sex = parseSex(mainHtml);
+    if (sex === 'unknown') sex = await lookupSexByTypeIndex(name);
+    return sex;
+  }
+
+  function getInfo(name, href, force) {
+    const hit = cacheObj[name];
+    if (!force && hit && (hit.thumb || hit.noRecordings) && Date.now() - (hit.ts || 0) < CACHE_TTL) {
+      const sexKnown = hit.sex && hit.sex !== 'unknown';
+      const sexCheckedRecently = hit.sexTs && Date.now() - hit.sexTs < 24 * 3600 * 1000;
+      if (sexKnown || sexCheckedRecently) return Promise.resolve(hit);
+      // Thumbs are cached but sex is unknown (3.2.6 bug: shown 243/hidden 1):
+      // resolve sex only, keep thumbs, update cache + notify filter.
+      return resolveSex(name, '').then((sex) => {
+        cacheObj[name] = Object.assign({}, cacheObj[name], { sex, sexTs: Date.now() });
+        writeCache(cacheObj);
+        document.dispatchEvent(new CustomEvent('performer-info', {
+          detail: { name, sex, thumb: cacheObj[name].thumb || '', thumbs: cacheObj[name].thumbs || [], noRecordings: !!cacheObj[name].noRecordings },
+        }));
+        return cacheObj[name];
+      }).catch(() => hit);
+    }
+    // Own promise map: the filter script shares __performerInfoPromises but
+    // resolves a sex STRING; reusing it made info.thumbs undefined -> the
+    // AJAX-Next "no thumb" storm (filter won the race after pagination).
+    window.__thumbsInfoPromises = window.__thumbsInfoPromises || {};
+    if (force) delete window.__thumbsInfoPromises[name];
+    if (!window.__thumbsInfoPromises[name]) {
+      window.__thumbsInfoPromises[name] = (async () => {
+        const base = performerBase(href, name);
+        // MOST VIEWED first: /views is the source of the card thumb.
+        // Old code fetched /views only when main had <3 thumbs, so most
+        // cards silently used main-page (recent/liked) thumbs.
+        const pages = [];
+        const fetchKind = async (kind, url) => {
+          try { const d = await fetchDoc(url); const an = analyzePage(d.doc, d.html, name);
+            pages.push({ kind, ok: true, an, text: an.text, html: d.html }); return d; }
+          catch (e) { pages.push({ kind, ok: false, an: { thumbs: [], hasRecordings: false, noRecText: false, text: '' }, text: '' }); return null; }
+        };
+        await fetchKind('views', base + '/views');
+        const main = await fetchKind('main', /block=performers/.test(href||'') ? base : href);
+        // Sex from profile HTML only here; the slow 4-request type-index
+        // lookup runs in background so it cannot stall the card queue.
+        let sex = main ? parseSex(main.html) : 'unknown';
+        if (!chooseThumbPages(pages).length) await fetchKind('likes', base + '/likes');
+        if (!chooseThumbPages(pages).length && !isConfirmedEmpty(pages, name)) {
+          for (const v of nameVariants(name, href)) {
+            const vbase = location.origin + '/performer/' + encodeURIComponent(v);
+            if (vbase === base) continue;
+            await fetchKind('views', vbase + '/views');
+            if (chooseThumbPages(pages).length) break;
+          }
+        }
+        const chosen = chooseThumbPages(pages);
+        const hasRecordings = pages.some((p) => p.ok && p.an.hasRecordings);
+        let thumbs = [...new Set(chosen.flatMap((p) => p.an.thumbs))].slice(0, 16);
+        // Empty ONLY when confirmed; a failed/uncertain fetch retries and
+        // ends as 'no thumb', never as الحساب فاضي.
+        const noRecordings = !hasRecordings && isConfirmedEmpty(pages, name);
+        if (!hasRecordings && !noRecordings) throw new Error('unconfirmed empty/failed fetch');
+        if (noRecordings) thumbs = [];
+        if (sex === 'unknown') {
+          lookupSexByTypeIndex(name).then((sx) => {
+            if (sx && sx !== 'unknown' && cacheObj[name]) {
+              cacheObj[name] = Object.assign({}, cacheObj[name], { sex: sx, sexTs: Date.now() });
+              writeCache(cacheObj);
+              document.dispatchEvent(new CustomEvent('performer-info', { detail: { name, sex: sx } }));
+            }
+          }).catch(() => {});
+        }
+        const prevSex = (cacheObj[name] && cacheObj[name].sex) || 'unknown';
+        cacheObj[name] = {
+          sex: sex !== 'unknown' ? sex : prevSex, sexTs: Date.now(),
+          thumb: thumbs[0] || '', thumbs, hasRecordings, noRecordings,
+          // Confirmed no-recordings is cached (flag only); empty thumbs are not:
+          // ts backdated so next visit retries extraction.
+          ts: (thumbs.length || noRecordings) ? Date.now() : Date.now() - CACHE_TTL,
+        };
+        writeCache(cacheObj);
+        document.dispatchEvent(new CustomEvent('performer-info', {
+          detail: { name, sex: cacheObj[name].sex, thumb: thumbs[0] || '', thumbs, noRecordings },
+        }));
+        return cacheObj[name];
+      })().catch((err) => {
+        delete window.__thumbsInfoPromises[name];
+        throw err;
+      });
+    }
+    return window.__thumbsInfoPromises[name];
+  }
+
+  function injectStyle() {
+    if (document.getElementById('tn-style')) return;
+    const style = document.createElement('style');
+    style.id = 'tn-style';
+    style.textContent = `
+      .rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+        gap:14px;width:100%;margin:10px 0 20px}
+      @media (max-width:1100px){.rt-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+      @media (max-width:700px){.rt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      .rt-card{display:block;background:#000;border:1px solid #333;border-radius:10px;
+        overflow:hidden;text-decoration:none;min-width:0}
+      .rt-card .rt-thumb{position:relative;aspect-ratio:16/9;background:#111;display:flex;
+        align-items:center;justify-content:center;color:#777;font:14px system-ui;
+        overflow:hidden}
+      /* Source thumbs are contact sheets (tiled frames in one image):
+         scale 4x and crop to the first frame so one image fills the card. */
+      .rt-card img{position:absolute;inset:0;width:400%;height:400%;max-width:none;
+        object-fit:cover;object-position:0 0;display:block}
+      .rt-card img.rt-single{width:100%;height:100%}
+      .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
+        padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #rt-thumbs-counter,#rt-thumbs-toggle{display:none!important}
+    `;
+    document.head.appendChild(style);
+  }
+
+  function isBigImg(img) {
+    const r = img.getBoundingClientRect();
+    return r.width >= 120 && r.height >= 60;
+  }
+  function bigImgCount(el) {
+    let n = 0;
+    for (const img of el.querySelectorAll('img')) {
+      if (isBigImg(img)) n++;
+      if (n > 1) break;
+    }
+    return n;
+  }
+  function cardFor(img) {
+    let card = img;
+    let el = img.parentElement;
+    for (let depth = 0; el && el !== document.body && depth < 8; depth++) {
+      if (bigImgCount(el) !== 1) break;
+      if ((el.innerText || '').length > 500) break;
+      card = el;
+      el = el.parentElement;
+    }
+    return card === img ? null : card;
+  }
+
+  // Mode 1: page already has a thumbnail grid -> add missing name bars.
+  function gridMode() {
+    const cards = new Map();
+    for (const img of document.images) {
+      if (!isBigImg(img)) continue;
+      const card = cardFor(img);
+      if (card && !cards.has(card)) cards.set(card, img);
+    }
+    if (cards.size < 12) return false;
+    injectStyle();
+    let added = 0;
+    for (const [card, img] of cards) {
+      if (card.dataset.tnDone || card.querySelector('.rt-name-bar,.rt-name')) continue;
+      const link = card.closest('a') || card.querySelector('a[href]');
+      const name =
+        displayName(img.alt) ||
+        displayName(img.title) ||
+        (link ? nameFromHref(link.href) : '') ||
+        nameFromHref(img.src);
+      if (!name) continue;
+      const visible = (card.innerText || '').toLowerCase().replace(/[_-]+/g, ' ');
+      card.dataset.tnDone = '1';
+      if (visible.includes(name.toLowerCase())) continue; // name already shown
+      const bar = document.createElement('span');
+      bar.className = 'rt-name-bar';
+      bar.textContent = name;
+      card.appendChild(bar);
+      added++;
+    }
+    return true;
+  }
+
+  // Mode 2: repeated profile-link list (no thumbnails) -> build the grid.
+  function profileLinkGroup() {
+    const groups = new Map();
+    const trendHead=[...document.querySelectorAll('h1,h2,h3,h4,div,span,p')].find(e=>(e.textContent||'').trim().toLowerCase()==='trending performers');
+    const allLinks=[...document.querySelectorAll('a[href]')];
+    const hasBlock=allLinks.some(a=>/block=performers/.test(a.href));
+    for (const a of allLinks) {
+      if(hasBlock && !/block=performers/.test(a.href)) continue;
+      if(a.closest('.rt-trending-hidden,.rt-grid')) continue;
+      if(trendHead && (trendHead.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if(/want|add performer/i.test(a.textContent||'')) continue;
+      let url;
+      try { url = new URL(a.href, location.origin); } catch (e) { continue; }
+      if (url.origin !== location.origin) continue;
+      const seg = url.pathname.split('/').filter(Boolean);
+      if (seg.length < 2 || seg.length > 3) continue;
+      if (/^\d+$/.test(seg[seg.length-1])) continue;
+      const text = (a.innerText || '').trim();
+      if (!text || text.length > 40) continue;
+      if (a.querySelector('img')) continue;
+      const key = seg.slice(0, -1).join('/').toLowerCase();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ a, name: decodeURIComponent(seg[seg.length-1]), href: url.href });
+    }
+    let best = null;
+    for (const list of groups.values()) {
+      const seen = new Set();
+      const dedup = list.filter((x) => !seen.has(x.name) && seen.add(x.name));
+      if (!best || dedup.length > best.length) best = dedup;
+    }
+    return best && best.length >= 8 ? best : null;
+  }
+
+  function listContainer(links) {
+    let el = links[0].a;
+    const target = Math.ceil(links.length * 0.9);
+    const hrefs = new Set(links.map((l) => l.href));
+    while (el && el !== document.body) {
+      el = el.parentElement;
+      if (!el) break;
+      let count = 0;
+      for (const a of el.querySelectorAll('a[href]')) if (hrefs.has(a.href)) count++;
+      if (count >= target) return el;
+    }
+    return null;
+  }
+
+  let listBuilt = false;
+  let builtGrid = null;
+  let builtUrl = '';
+  function listMode() {
+    // Video pages: similar-performer links must stay in place with
+    // their names under Similar Recordings, no grid on top.
+    if (/\/video\//.test(location.pathname)) return false;
+    if (listBuilt && builtGrid && builtGrid.isConnected && builtUrl === location.href) return true;
+    if (listBuilt) { listBuilt = false; builtGrid = null; } // pagination replaced DOM/URL
+    const links = profileLinkGroup();
+    if (!links) return false;
+    const container = listContainer(links);
+    if (!container || !container.parentElement) return false;
+    listBuilt = true;
+    injectStyle();
+
+    document.getElementById('rt-thumbs-counter')?.remove();
+    document.getElementById('rt-thumbs-toggle')?.remove();
+
+    const grid = document.createElement('div');
+    grid.className = 'rt-grid'; grid.dataset.rtMain = '1';
+    const cards = new Map();
+    for (const { name, href } of links) {
+      const card = document.createElement('a');
+      card.className = 'rt-card';
+      card.href = href;
+      card.dataset.name = name;
+      card.dataset.sex = 'pending'; card.dataset.thumb='loading'; card.classList.add('fc-checking');
+      card.innerHTML = '<div class="rt-thumb">loading…</div><span class="rt-name"></span>';
+      card.querySelector('.rt-name').textContent = displayName(name);
+      card.title = name;
+      grid.appendChild(card);
+      cards.set(name, card);
+    }
+    container.parentElement.insertBefore(grid, container);
+    builtGrid = grid; builtUrl = location.href;
+    if(window.__rtReveal)window.__rtReveal();
+    // Hide the plain list ONLY if container is purely the list. If it also
+    // holds header/search/pagination/grid, hiding it blacks the page:
+    // hide the plain links individually instead.
+    const containerSafe = container!==document.body &&
+      !container.contains(grid) &&
+      !container.querySelector('input,header,nav,form,.rt-grid') &&
+      ![...container.querySelectorAll('a,button')].some(a=>/^(«?\s*prev|next\s*»?|\d{1,4})$/i.test((a.textContent||'').trim()));
+    if(containerSafe) container.style.display='none';
+    else for(const {a} of links){ if(a.isConnected&&!a.classList.contains('rt-card')) a.style.setProperty('display','none','important'); }
+
+    let ok = 0;
+    let fail = 0;
+    const total = links.length;
+    const update = () => {}; // thumbs counter bars hidden per user; top filter counter remains
+    update();
+
+    const gen = generation;
+    // Rounds: failed cards are requeued (force refetch) up to 2 more times
+    // with backoff and shrinking concurrency; "no thumb" only at the end.
+    async function processRound(items, round) {
+      const retry = [];
+      const queue = [...items];
+      const conc = round === 0 ? CONCURRENCY : round === 1 ? 2 : 1;
+      async function worker() {
+        while (queue.length) {
+          if (gen !== generation) return; // AJAX moved on; abandon stale page
+          const { name, href } = queue.shift();
+          const card = cards.get(name);
+          const box = card.querySelector('.rt-thumb');
+          try {
+            const info = await Promise.race([getInfo(name, href, round > 0), sleep(25000).then(() => { throw new Error('card timeout'); })]);
+            if (gen !== generation) return;
+            card.dataset.sex = info.sex || 'unknown';
+            if (info.noRecordings) { box.textContent = 'الحساب فاضي'; box.style.background='#000'; box.style.color='#fff'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
+            const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
+            let loaded = false;
+            let lastResort = null; // loaded but rejected (dark/small): better than black card when videos exist
+            for (const src of candidates) {
+             for (const refPol of ['strict-origin-when-cross-origin','no-referrer']) {
+              loaded = await new Promise((resolve) => {
+                const img = document.createElement('img');
+                img.alt = displayName(name);
+                img.referrerPolicy = refPol;
+                const to = setTimeout(() => resolve('err'), 6000);
+                img.onload = () => {
+                  clearTimeout(to);
+                  // Reject near-black placeholder/contact-sheet frames.
+                  let black = false; let logoWhite = false; let avgSum = 999;
+                  try {
+                    const c = document.createElement('canvas'); c.width = 32; c.height = 18;
+                    const ctx = c.getContext('2d');
+                    const grid = img.naturalWidth >= 640; // contact sheet: judge first frame only
+                    ctx.drawImage(img, 0, 0, grid ? img.naturalWidth/4 : img.naturalWidth, grid ? img.naturalHeight/4 : img.naturalHeight, 0, 0, 32, 18);
+                    const d = ctx.getImageData(0, 0, 32, 18).data;
+                    let sum = 0; for (let i = 0; i < d.length; i += 16) sum += d[i] + d[i+1] + d[i+2];
+                    avgSum = sum / (d.length / 16); black = avgSum < 24;
+                    let dark=0;for(let i=0;i<d.length;i+=16){if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++;}
+                    if(dark/(d.length/16)>0.55) black=true; // site logo on black = placeholder, not a video thumb
+                    let white=0,total=0; for(let i=0;i<d.length;i+=16){total++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
+                    if(total&&white/total>0.82){ black=true; logoWhite=true; } // Chaturbate logo on white = placeholder
+                    let mean=0,cnt=0; for(let i=0;i<d.length;i+=16){mean+=(d[i]+d[i+1]+d[i+2])/3;cnt++;}
+                    mean/=cnt; let varr=0; for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;varr+=(g-mean)*(g-mean);}
+                    if(isSolidImage(Math.sqrt(varr/cnt))) black=true; // solid brown/black placeholder frame
+                  } catch (e) {}
+                  if (!black && img.naturalWidth >= 80 && img.naturalHeight >= 45) {
+                    if (img.naturalWidth < 640) img.classList.add('rt-single');
+                    box.textContent = ''; box.appendChild(img); resolve(true);
+                  } else { if (!lastResort && !logoWhite && !black && avgSum >= 12 && img.naturalWidth >= 40 && img.naturalHeight >= 22) lastResort = img; resolve(false); }
+                };
+                img.onerror = () => { clearTimeout(to); resolve('err'); };
+                img.src = src;
+              });
+              if (loaded !== 'err') break; // loaded (accepted or rejected): no-referrer retry only on load error
+             }
+              if (loaded === true) break;
+            }
+            if (!loaded && lastResort) { if (lastResort.naturalWidth < 640) lastResort.classList.add('rt-single'); box.textContent=''; box.appendChild(lastResort); loaded = true; }
+            if (!loaded) throw new Error('all thumb candidates failed');
+            card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++;
+          } catch (e) {
+            if (gen !== generation) return;
+            if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
+            if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
+            if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
+            else { box.textContent = 'no thumb'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
+          }
+          update();
+        }
+      }
+      await Promise.all(Array.from({ length: conc }, worker));
+      return retry;
+    }
+    (async () => {
+      let items = links;
+      for (let round = 0; round < 3 && items.length; round++) {
+        if (round) await sleep(round === 1 ? 2000 : 5000);
+        if (gen !== generation) return;
+        items = await processRound(items, round);
+      }
+      update();
+    })();
+    // Finalize any card stuck checking (hung fetch/image): after 20s mark done.
+    setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
+      if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
+        if(card.dataset.sex==='pending')card.dataset.sex='unknown';
+        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent))b.textContent='no thumb'; } }
+      if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },45000);
+    return true;
+  }
+
+  function run() {
+    if (!document.body) return;
+    try{
+      const grid = document.querySelector('.rt-grid');
+      if (grid && grid.isConnected && builtUrl === location.href) return;
+      if (gridMode()) { if(window.__rtReveal)window.__rtReveal(); return; }
+      if(!listMode()&&window.__rtReveal)window.__rtReveal();
+    }catch(e){ if(window.__rtReveal)window.__rtReveal(); }
+  }
+  let lastUrl = location.href;
+  // Browser Back/Forward must also land at top, not restored scroll pos.
+  try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) {}
+  function isEditableFocus() {
+    const el = document.activeElement;
+    return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  }
+  function scrollTopSoon(force) {
+    const go = () => { if (force || !isEditableFocus()) window.scrollTo(0, 0); };
+    go();
+    requestAnimationFrame(go);
+    setTimeout(go, 300);
+    setTimeout(go, 1200);
+  }
+  function handleUrlChange(){ if(likedRedirect())return; lastUrl=location.href; generation++; window.__thumbsInfoPromises={}; listBuilt=false; builtGrid=null; builtUrl=''; document.querySelectorAll('.rt-grid').forEach(g=>g.remove()); document.body&&document.body.classList.remove('rt-ready'); setTimeout(()=>window.__rtReveal&&window.__rtReveal(),1000); if(window.__rtResetFilter)window.__rtResetFilter(); if(!isEditableFocus())scrollTopSoon(); [0,300,900,1800].forEach(ms=>setTimeout(run,ms)); }
+  setInterval(() => { if (location.href !== lastUrl) handleUrlChange(); }, 250);
+  window.addEventListener('popstate', handleUrlChange);
+  window.addEventListener('pageshow', (e) => {
+    let navType = '';
+    try { navType = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (err) {}
+    if ((e.persisted || navType === 'back_forward') && !isEditableFocus()) scrollTopSoon();
+  });
+  // Pagination (Prev/Next/page numbers): force a clean full navigation.
+  // The site AJAX pager left the user at page bottom and Prev did not
+  // return; full load + scroll-top flag fixes both and rebuilds the grid.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.classList.contains('rt-card')) return;
+    const label = (a.textContent || '').trim();
+    const isPrev = /^(«|‹|<)?\s*(prev|previous)$/i.test(label) || label === '«' || label === '‹';
+    const isNext = /^(next)\s*(»|›|>)?$/i.test(label) || label === '»' || label === '›';
+    let url = null;
+    try { url = new URL(a.href, location.origin); } catch (err) {}
+    const isPageNum = /^\d+$/.test(label) && url && /\/page\/\d+\//.test(url.pathname);
+    if (!isPrev && !isNext && !isPageNum) return;
+    if (!url || url.origin !== location.origin || !/\/page\/\d+\//.test(url.pathname)) {
+      // Prev/Next with missing/# href: compute from current /page/N/
+      const m = location.pathname.match(/^(.*\/page\/)(\d+)(\/.*)$/);
+      if (!m) return;
+      const n = parseInt(m[2], 10) + (isNext ? 1 : -1);
+      if (n < 1) return;
+      url = new URL(location.origin + m[1] + n + m[3] + location.search);
+    }
+    if (url.href === location.href) return;
+    e.preventDefault(); e.stopPropagation();
+    try { sessionStorage.setItem('rt-scroll-top', '1'); } catch (err) {}
+    location.assign(url.href);
+  }, true);
+  try {
+    if (sessionStorage.getItem('rt-scroll-top') === '1') {
+      sessionStorage.removeItem('rt-scroll-top');
+      window.scrollTo(0, 0);
+      setTimeout(() => window.scrollTo(0, 0), 300);
+      setTimeout(() => window.scrollTo(0, 0), 1200);
+    }
+  } catch (e) {}
+
+  let timer = null;
+  new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 30);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+
+  // ===== Female + Couple filter (merged, shared fetch/cache) =====
+  const FILTER_CONCURRENCY = 16;
+  const KEEP = new Set(['female', 'couple']);
+  const PROFILE_SEG = /^(performers?|models?|profiles?|users?|channels?|girls?|camgirls?|members?)$/i;
+
+  // === PURE START ===
+
+  function classifyText(explicitValue, haystack) {
+    const codeMap = { f: 'female', c: 'couple', m: 'male', t: 'trans' };
+    const wordMap = {
+      female: 'female', woman: 'female', women: 'female', girl: 'female', girls: 'female',
+      couple: 'couple', couples: 'couple', duo: 'couple',
+      male: 'male', man: 'male', men: 'male', gay: 'male', boy: 'male', boys: 'male',
+      trans: 'trans', transgender: 'trans', shemale: 'trans', ladyboy: 'trans',
+    };
+    const explicit = String(explicitValue || '').toLowerCase().trim();
+    if (codeMap[explicit]) return codeMap[explicit];
+    if (wordMap[explicit]) return wordMap[explicit];
+    const text = ' ' + String(haystack || '').toLowerCase().replace(/[_\-/.:|]+/g, ' ') + ' ';
+    const code = text.match(/\b(?:gender|category|cat|type|sex) ([fcmt])\b/);
+    if (code) return codeMap[code[1]];
+    if (/\b(couples?|duo)\b/.test(text) || /\b(venus mars|mars venus)\b/.test(text)) return 'couple';
+    if (/\b(trans|transgender|transsexual|shemale|ladyboy)\b/.test(text)) return 'trans';
+    if (/\b(females?|woman|women|girls?|venus)\b/.test(text) || text.includes('♀')) return 'female';
+    if (/\b(males?|man|men|gay|boys?|mars)\b/.test(text) || text.includes('♂')) return 'male';
+    return 'unknown';
+  }
+  function nameVariants(name, href) {
+    const out=[]; const seen=new Set();
+    const add=(v)=>{ v=String(v||'').trim(); const k=v.toLowerCase(); if(v&&!seen.has(k)){seen.add(k);out.push(v);} };
+    let slug='';
+    try { const m=new URL(href||'','https://example.invalid').pathname.match(/\/performer\/([^/]+)/); if(m) slug=decodeURIComponent(m[1]); } catch(e){}
+    for (const base of [slug, name]) {
+      if(!base) continue;
+      add(base); add(base.replace(/\s+/g,'_')); add(base.replace(/_/g,' '));
+      add(base.replace(/\s+/g,'_')+'_'); add(base.replace(/_+$/,''));
+      add(base.replace(/\s+/g,'_').replace(/_+$/,'')+'_');
+    }
+    return out;
+  }
+  // === PURE END ===
+
+  let enabled = true;
+  try { enabled = localStorage.getItem('fc-filter-enabled-v2') !== '0'; } catch (e) {}
+
+  // Persistent cache across pages: loaded once, kept in memory, written debounced.
+  // Merged: sex comes from the SAME profile fetch as the thumbnail
+  // (getInfo), so each profile is fetched once, not twice.
+  function getSex(name, href) {
+    return getInfo(name, href, false).then((info) => info.sex || 'unknown');
+  }
+
+  function profileInfo(href) {
+    let url;
+    try { url = new URL(href, location.origin); } catch (e) { return null; }
+    if (url.origin !== location.origin) return null;
+    const seg = url.pathname.split('/').filter(Boolean);
+    if (seg.length !== 2 || !PROFILE_SEG.test(seg[0])) return null;
+    return { name: decodeURIComponent(seg[1]), href: url.href };
+  }
+
+  function domSex(el) {
+    let explicit = '';
+    const parts = [];
+    for (const node of [el, ...el.querySelectorAll('*')]) {
+      if (!node.attributes) continue;
+      for (const attr of node.attributes) {
+        const name = attr.name.toLowerCase();
+        if (!explicit && /^(data-gender|data-sex|data-category|data-type|gender|sex|category)$/.test(name)) {
+          explicit = attr.value;
+        }
+        if (name.startsWith('data-') || ['class', 'id', 'title', 'aria-label', 'alt', 'href'].includes(name)) {
+          parts.push(attr.value);
+        }
+      }
+    }
+    parts.push((el.innerText || '').slice(0, 300));
+    return classifyText(explicit, parts.join(' '));
+  }
+
+  function items() {
+    const rtCards = [...document.querySelectorAll('.rt-card[data-name]')];
+    if (rtCards.length >= 10) {
+      return rtCards.map((el) => ({
+        el,
+        name: el.dataset.name,
+        sex: el.dataset.sex && el.dataset.sex !== 'pending' ? el.dataset.sex : null,
+        profile: profileInfo(el.href) || { name: el.dataset.name, href: el.href },
+      }));
+    }
+    const cards = new Map();
+    for (const img of document.images) {
+      if (!isBigImg(img)) continue;
+      const card = cardFor(img);
+      if (card && !cards.has(card)) cards.set(card, img);
+    }
+    if (cards.size >= 12) {
+      return [...cards.keys()].map((el) => {
+        const link = el.closest('a') || el.querySelector('a[href]');
+        const profile = link ? profileInfo(link.href) : null;
+        return {
+          el,
+          name: profile ? profile.name : (link ? link.href : ''),
+          sex: domSex(el),
+          profile,
+        };
+      });
+    }
+    // Repeated profile-link list.
+    const groups = new Map();
+    for (const a of document.querySelectorAll('a[href]')) {
+      const profile = profileInfo(a.href);
+      if (!profile) continue;
+      const text = (a.innerText || '').trim();
+      if (!text || text.length > 40 || a.querySelector('img')) continue;
+      const key = new URL(a.href).pathname.split('/').filter(Boolean)[0].toLowerCase();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ a, profile });
+    }
+    let best = null;
+    for (const list of groups.values()) {
+      const seen = new Set();
+      const dedup = list.filter((x) => !seen.has(x.profile.name) && seen.add(x.profile.name));
+      if (!best || dedup.length > best.length) best = dedup;
+    }
+    if (!best || best.length < 20) return [];
+    return best.map(({ a, profile }) => {
+      let el = a;
+      let parent = a.parentElement;
+      for (let depth = 0; parent && parent !== document.body && depth < 5; depth++) {
+        const links = [...parent.querySelectorAll('a[href]')].filter((x) => profileInfo(x.href));
+        if (links.length !== 1) break;
+        if ((parent.innerText || '').length > 80) break;
+        el = parent;
+        parent = parent.parentElement;
+      }
+      return { el, name: profile.name, sex: null, profile };
+    });
+  }
+
+
+  const sexByName = new Map();
+  const queued = new Set();
+  const queue = [];
+  let active = 0;
+  let button = null;
+
+  function ensureButton() {
+    if (button && button.isConnected) return button;
+    button = document.createElement('button');
+    button.type = 'button';
+    button.style.cssText = [
+      'position:fixed', 'right:12px', 'left:auto', 'top:12px', 'z-index:2147483647', 'max-width:calc(100vw - 24px)', 'box-sizing:border-box', 'white-space:normal', 'text-align:right', 'overflow-wrap:anywhere',
+      'background:#111', 'color:#ff8c00', 'border:1px solid #ff8c00',
+      'border-radius:8px', 'padding:8px 12px', 'font:600 13px system-ui,sans-serif',
+      'cursor:pointer', 'box-shadow:0 2px 10px rgba(0,0,0,.5)',
+    ].join(';');
+    button.addEventListener('click', () => {
+      enabled = !enabled;
+      try { localStorage.setItem('fc-filter-enabled-v2', enabled ? '1' : '0'); } catch (e) {}
+      apply();
+    });
+    document.body.appendChild(button);
+    return button;
+  }
+
+  // Checking badge + dim style for unchecked cards (shown, not hidden).
+  const style = document.createElement('style');
+  // 3.2.16: no checking badge/dimming, and no checking segment in counter.
+  style.textContent = '.fc-checking{opacity:1!important}';
+  document.documentElement.appendChild(style);
+
+  let currentList = [];
+  let counterTimer = null;
+
+  function mark(item) {
+    const sex = sexByName.get(item.name) || null;
+    if (!enabled || !sex || sex === 'unknown') {
+      // Non-strict (3.2.5): unchecked/unknown show dimmed with badge;
+      // only confirmed male/trans are hidden.
+      item.el.style.display = item.el.classList.contains('rt-card') ? 'block' : '';
+      item.el.classList.toggle('fc-checking', enabled && (!sex || sex==='unknown' || item.el.dataset.thumb==='loading') && !!item.profile);
+    } else {
+      item.el.classList.toggle('fc-checking', item.el.dataset.thumb==='loading');
+      item.el.style.display = KEEP.has(sex)
+        ? (item.el.classList.contains('rt-card') ? 'block' : '') : 'none';
+    }
+  }
+
+  function updateCounter() {
+    if (!currentList.length) return;
+    let shown = 0, hidden = 0;
+    const seen=new Set();
+    for (const item of currentList) {
+      if(seen.has(item.name)) continue; seen.add(item.name);
+      const sex = sexByName.get(item.name) || null;
+      if (enabled && sex && sex !== 'unknown' && !KEEP.has(sex)) hidden++; else shown++; // non-strict: checking/unknown count as shown
+    }
+    ensureButton().textContent =
+      'Female+Couple: ' + (enabled ? 'ON' : 'OFF') +
+      ' • shown ' + shown + ' • hidden ' + hidden;
+  }
+  function scheduleCounter() {
+    if (counterTimer) return;
+    counterTimer = setTimeout(() => { counterTimer = null; updateCounter(); }, 100);
+  }
+
+  function queueSex(item) {
+    if (!item.profile || queued.has(item.name) || sexByName.has(item.name)) return;
+    queued.add(item.name);
+    queue.push(item);
+    pump();
+  }
+  function pump() {
+    while (active < FILTER_CONCURRENCY && queue.length) {
+      const item = queue.shift();
+      active++;
+      getSex(item.name, item.profile.href)
+        .then((sex) => sexByName.set(item.name, sex || 'unknown'))
+        .catch(() => sexByName.set(item.name, 'unknown'))
+        .finally(() => {
+          active--;
+          for (const it of currentList) if (it.name === item.name) mark(it);
+          scheduleCounter();
+          pump();
+        });
+    }
+  }
+
+  function hideTrending() {
+    if (!document.getElementById('rt-hide-trending-style')) {
+      const st = document.createElement('style');
+      st.id = 'rt-hide-trending-style';
+      st.textContent = '.rt-trending-hidden{display:none!important;visibility:hidden!important}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const norm = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    for(const a of document.querySelectorAll('a')){ if(/want to add.*favorite performer/i.test(a.textContent||'')){ a.style.setProperty('display','none','important'); const par=a.parentElement; if(par&&par!==document.body&&(par.innerText||'').length<160&&!par.querySelector('.rt-grid')) par.style.setProperty('display','none','important'); } }
+    const hide = (el) => {
+      if (!el || el === document.body || el === document.documentElement) return;
+      if (el.querySelector && el.querySelector('.rt-grid,input,header,nav,form')) return;
+      if (el.querySelectorAll && el.querySelectorAll('a[href]').length>14) return;
+      if (el.getBoundingClientRect && el.getBoundingClientRect().height>720) return;
+      el.classList.add('rt-trending-hidden');
+      el.style.setProperty('display', 'none', 'important');
+    };
+    // Safety: unhide anything previously hidden that is page-level.
+    for (const el of document.querySelectorAll('.rt-trending-hidden')) {
+      if (el === document.body || el === document.documentElement ||
+          el.querySelector('.rt-grid')) {
+        el.classList.remove('rt-trending-hidden');
+        el.style.removeProperty('display');
+      }
+    }
+    const headings = [...document.querySelectorAll('h1,h2,h3,h4,div,span,p')]
+      .filter((e) => norm(e) === 'trending performers' && e.children.length <= 2)
+      .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+    for (const h of headings.slice(0, 2)) {
+      // 1) Cards after the heading, before pagination, in DOM order.
+      const cards = [];
+      const all = [...document.querySelectorAll('a[href]')];
+      let after = false;
+      for (const a of all) {
+        if (!after) {
+          if (h.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) after = true;
+          else continue;
+        }
+        const t = (a.textContent || '').trim();
+        if (/^(«?\s*prev|next\s*»?)$/i.test(t)) break; // pagination reached
+        if (a.closest('.rt-grid')) continue;
+        const hasImg = !!a.querySelector('img') ||
+          /url\(/.test(a.getAttribute('style') || '') ||
+          [...a.querySelectorAll('*')].some((n) => /url\(/.test(n.getAttribute && n.getAttribute('style') || ''));
+        const looksVideo = /\bHD\s*\d+:\d+/i.test(a.textContent || '') ||
+          /\/video|\/recording|\/watch|\/clip/i.test(a.getAttribute('href') || '');
+        if (!hasImg && !looksVideo) continue;
+        // Card ancestor: climb while it holds only this link/image area.
+        let card = a;
+        let el = a.parentElement;
+        for (let d = 0; el && d < 5; d++, el = el.parentElement) {
+          if (el === document.body || el.querySelector('.rt-grid')) break;
+          const links = el.querySelectorAll('a[href]').length;
+          const r = el.getBoundingClientRect();
+          if (links > 2 || r.height > 450) break;
+          card = el;
+        }
+        if (!cards.includes(card)) cards.push(card);
+        if (cards.length >= 12) break;
+      }
+      cards.forEach(hide);
+      hide(h);
+      // 2) Bordered wrapper: climb from heading/cards; hide a branch only if
+      // it contains no rt-grid and no pagination. If an ancestor contains
+      // the grid in another branch, hide only the child branch on our path.
+      const seeds = [h, ...cards];
+      for (const seed of seeds) {
+        let branch = seed;
+        let anc = seed.parentElement;
+        for (let d = 0; anc && d < 8; d++, anc = anc.parentElement) {
+          if (anc === document.body || anc === document.documentElement) break;
+          const hasGrid = !!anc.querySelector('.rt-grid');
+          const hasPag = [...anc.querySelectorAll('a,button')].some((a) =>
+            /^(«?\s*prev|next\s*»?)$/i.test((a.textContent || '').trim()));
+          if (hasGrid || hasPag) {
+            // Hide only our branch if it is not the grid/pagination branch.
+            if (!branch.querySelector('.rt-grid') &&
+                ![...branch.querySelectorAll('a,button')].some((a) =>
+                  /^(«?\s*prev|next\s*»?)$/i.test((a.textContent || '').trim()))) {
+              const r = branch.getBoundingClientRect();
+              if (r.height <= 700) hide(branch);
+            }
+            break;
+          }
+          branch = anc;
+          const r = anc.getBoundingClientRect();
+          if (r.height > 700) break;
+          hide(anc); // safe wrapper: no grid, no pagination
+        }
+      }
+    }
+  }
+  // Dedicated reapply: site AJAX can re-insert the section after apply().
+  let trendingTimer = null;
+  new MutationObserver(() => {
+    clearTimeout(trendingTimer);
+    trendingTimer = setTimeout(hideTrending, 150);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(hideTrending, 1000);
+
+  window.__rtResetFilter=()=>{ currentList=[]; queue.length=0; queued.clear(); if(button)button.textContent='Female+Couple: ON'; };
+  function apply() {
+    if (!document.body) return;
+    hideTrending();
+    const list = items();
+    if (list.length < 10) return;
+    currentList = list;
+    for (const item of list) {
+      // Seed instantly from DOM data or persistent cache: no fetch, no wait.
+      let sex = sexByName.get(item.name) || null;
+      if (!sex && item.sex && item.sex !== 'unknown') sex = item.sex;
+      if (!sex) {
+        const hit = cacheObj[item.name];
+        if (hit && hit.sex && hit.sex !== 'unknown' && Date.now() - (hit.ts || 0) < CACHE_TTL) sex = hit.sex;
+      }
+      if (sex) sexByName.set(item.name, sex);
+      mark(item);               // non-strict: unchecked cards appear dimmed
+      if (!sex) queueSex(item); // fetched 16 at a time in background
+    }
+    updateCounter();
+  }
+
+  document.addEventListener('performer-info', (e) => {
+    if (e.detail && e.detail.name && e.detail.sex) {
+      sexByName.set(e.detail.name, e.detail.sex);
+      for (const it of currentList) if (it.name === e.detail.name) mark(it);
+      scheduleCounter();
+    }
+  });
+  document.addEventListener('rt-performer-info', (e) => {
+    if (e.detail && e.detail.name && e.detail.sex) {
+      sexByName.set(e.detail.name, e.detail.sex);
+      for (const it of currentList) if (it.name === e.detail.name) mark(it);
+      scheduleCounter();
+    }
+  });
+
+  let fcTimer = null;
+  new MutationObserver(() => {
+    clearTimeout(fcTimer);
+    fcTimer = setTimeout(apply, 200);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  apply();
+  setInterval(apply, 5000);
+
+
+  run();
+
+  })();
 })();
