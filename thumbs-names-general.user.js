@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.82
+// @version      4.9.83
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.82';
+  const RT_VERSION='4.9.83';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -976,9 +976,25 @@
     const waitFor = async (fn, ms) => { const t0 = Date.now();
       while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
     (async () => {
-      let stored = null;
-      try { stored = (window.__rtGM && window.__rtGM.get) ? window.__rtGM.get('fcf_frame', null) : (typeof GM_getValue === 'function' ? GM_getValue('fcf_frame', null) : null); } catch (e) {}
-      if (!stored) return;
+      const expectFrame = /rtframe=1/.test(location.hash || '');
+      const readStored = () => { try { return (window.__rtGM && window.__rtGM.get) ? window.__rtGM.get('fcf_frame', null) : (typeof GM_getValue === 'function' ? GM_getValue('fcf_frame', null) : null); } catch (e) { return null; } };
+      let stored = readStored();
+      if (!stored) {
+        // Firefox private: GM storage written in the opener tab may not be
+        // visible here yet (or at all). Wait for it AND for the opener's
+        // direct postMessage handoff, whichever arrives first.
+        if (expectFrame) status('مستني الصورة من تبويب الفيديو...');
+        stored = await new Promise(resolve => {
+          const t0 = Date.now();
+          const iv = setInterval(() => { const v = readStored(); if (v) { cleanup(); resolve(v); } else if (Date.now() - t0 > 25000) { cleanup(); resolve(null); } }, 400);
+          const onMsg = ev => { const d = ev.data; if (!d || d.__rtFrame !== 1 || !d.data) return;
+            try { if (ev.source && ev.source.postMessage) ev.source.postMessage({ __rtFrameAck: 1 }, ev.origin || '*'); } catch (e) {}
+            cleanup(); resolve({ data: d.data, type: d.type || 'image/jpeg', ts: d.ts || Date.now() }); };
+          const cleanup = () => { clearInterval(iv); window.removeEventListener('message', onMsg); };
+          window.addEventListener('message', onMsg);
+        });
+      }
+      if (!stored) { if (expectFrame) status('الصورة ما وصلتش — ارجع لتبويب الفيديو وجرّب الكاميرا تاني'); return; }
       if (typeof stored==='object' && stored.ts && Date.now()-stored.ts>120000) { try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch(e){} return; } // stale frame never reused
       const b64 = typeof stored === 'string' ? stored : stored.data;
       const type = (typeof stored === 'object' && stored.type) || 'image/jpeg';
@@ -1022,14 +1038,27 @@
         }
         return done();
       };
+      const previewReady = () => {
+        if (done()) return true;
+        const inp0 = document.querySelector('input[type=file]');
+        if (inp0 && inp0.files && inp0.files.length && inp0.files[0].size > 500) return true;
+        const txt = (document.body || {}).innerText || '';
+        if (/no image selected/i.test(txt)) return false;
+        if (/frame\.jpg/i.test(txt)) return true;
+        return [...document.querySelectorAll('img')].some(im => { const src = im.currentSrc || im.src || ''; const r = im.getBoundingClientRect();
+          return (/^(blob:|data:image)/i.test(src)) && r.width > 80 && r.height > 60; });
+      };
+      const finishIfSearched = async () => {
+        if (!(await waitFor(previewReady, 6000))) return false; // never click Search on empty upload
+        return done() || await clickSearch();
+      };
       // 1) File input (primary)
       const inp = await waitFor(() => document.querySelector('input[type=file]'));
       if (inp) {
         try { inp.files = mk().files; } catch (e) {}
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         inp.dispatchEvent(new Event('change', { bubbles: true }));
-        await sleep(1200);
-        if (done() || await clickSearch()) {
+        if (await finishIfSearched()) {
           try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
           return status('تم — بيبحث بالصورة');
         }
@@ -1041,8 +1070,7 @@
         if (!ev.defaultPrevented && document.body)
           document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: mk(), bubbles: true, cancelable: true }));
       } catch (e) {}
-      await sleep(2000);
-      if (done() || await clickSearch()) {
+      if (await finishIfSearched()) {
         try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
         return status('تم — بيبحث بالصورة');
       }
@@ -1052,8 +1080,7 @@
         for (const t of ['dragenter', 'dragover', 'drop'])
           target.dispatchEvent(new DragEvent(t, { dataTransfer: mk(), bubbles: true, cancelable: true }));
       } catch (e) {}
-      await sleep(2000);
-      if (done() || await clickSearch()) {
+      if (await finishIfSearched()) {
         try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch (e) {}
         return status('تم — بيبحث بالصورة');
       }
@@ -1451,7 +1478,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       let R,tab=null;
       if(full){const v=anchorEl();if(!v)return toast('مفيش فيديو');tab=window.open('about:blank','_blank');const r=docRect(v);R={L:r.left,T:r.top,R:r.right,B:r.bottom};}
       else{R=await selectRegion();if(!R)return;tab=R.tab||null;}
-      const goSearch=()=>{try{if(tab&&!tab.closed){tab.location.href='https://camgirlfinder.net/search';return;}}catch(e){}window.open('https://camgirlfinder.net/search','_blank');};
+      const goSearch=()=>{try{if(tab&&!tab.closed){tab.location.href='https://camgirlfinder.net/search#rtframe=1';return tab;}}catch(e){}return window.open('https://camgirlfinder.net/search#rtframe=1','_blank');};
       try{
         try{if(window.__rtGM&&window.__rtGM.del)window.__rtGM.del('fcf_frame');else if(typeof GM_deleteValue==='function')GM_deleteValue('fcf_frame');}catch(e){} // clear stale frame before capture
         toast('بلقط الصورة...');
@@ -1460,9 +1487,22 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         if(!blob||blob.size<300){toast('مقدرتش ألقط — فتحت البحث، جرّب مربع أكبر');goSearch();return;}
         let copied=false;
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await withTimeout(navigator.clipboard.write([new ClipboardItem({'image/png':png})]),3000,null);copied=true;}catch(e){}
-        let stored=false;
-        try{if((window.__rtGM&&window.__rtGM.set)||typeof GM_setValue==='function'){const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});const b64=dataUrl.split(',')[1];if(b64){(window.__rtGM&&window.__rtGM.set?window.__rtGM.set:GM_setValue)('fcf_frame',{data:b64,type:blob.type||'image/jpeg',ts:Date.now()});stored=true;}}}catch(e){}
-        goSearch();
+        let stored=false,b64='';
+        try{const dataUrl=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result));fr.onerror=()=>res('');fr.readAsDataURL(blob);});b64=dataUrl.split(',')[1]||'';}catch(e){}
+        try{if(b64&&((window.__rtGM&&window.__rtGM.set)||typeof GM_setValue==='function')){const payload={data:b64,type:blob.type||'image/jpeg',ts:Date.now()};(window.__rtGM&&window.__rtGM.set?window.__rtGM.set:GM_setValue)('fcf_frame',payload);
+          const back=(window.__rtGM&&window.__rtGM.get)?window.__rtGM.get('fcf_frame',null):(typeof GM_getValue==='function'?GM_getValue('fcf_frame',null):null);
+          stored=!!(back&&back.data===b64);}}catch(e){}
+        const searchTab=goSearch()||tab;
+        if(b64&&searchTab){ // direct handoff: GM storage alone is unreliable cross-tab in Firefox private
+          const payload={__rtFrame:1,data:b64,type:blob.type||'image/jpeg',ts:Date.now()};
+          let tries=0;const iv=setInterval(()=>{tries++;
+            try{if(searchTab.closed||tries>50){clearInterval(iv);window.removeEventListener('message',onAck);return;}
+              searchTab.postMessage(payload,'https://camgirlfinder.net');}catch(e){}
+          },500);
+          const onAck=ev=>{if(ev.origin==='https://camgirlfinder.net'&&ev.data&&ev.data.__rtFrameAck===1){clearInterval(iv);window.removeEventListener('message',onAck);}};
+          window.addEventListener('message',onAck);
+          stored=true;
+        }
         toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'اتنسخت الصورة — الصقها في البحث':'افتح البحث والصق الصورة'));
       }catch(e){toast('مقدرتش ألقط الفريم — فتحت البحث');goSearch();}
     }
