@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.67
+// @version      4.9.68
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.67';
+  const RT_VERSION='4.9.68';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -600,7 +600,7 @@
     const me=dec(current).toLowerCase();
     const accounts=new Map(); // lowercase name -> {name,thumb}
     const fetched=new Set();
-    let state='idle', open=false, clicks=0, lastClick=0, panel=null, drawn=''; // lazy: no fetch/render until user presses Similar
+    let state='idle', open=isVideo, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0; // auto-show on video pages, fetch delayed+spaced below
 
     const vidName=a=>{
       let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
@@ -627,7 +627,7 @@
       root.querySelectorAll('a[href*="/video/"]').forEach(a=>{
         const n=vidName(a);if(!n||n.toLowerCase()===me)return;
         const k=n.toLowerCase(),old=accounts.get(k),thumb=thumbIn(a);
-        if(!old)accounts.set(k,{name:n,thumb});else if(!old.thumb&&thumb)old.thumb=thumb;
+        if(!old){if(accounts.size<60)accounts.set(k,{name:n,thumb});}else if(!old.thumb&&thumb)old.thumb=thumb;
       });
     };
     const getDoc=async url=>{
@@ -693,6 +693,25 @@
         const s=document.createElement('span');s.textContent=name;a.appendChild(s);panel.appendChild(a);
       }
     };
+    const dialogVisible=()=>[...document.querySelectorAll('[role=dialog],dialog')].some(el=>el.offsetParent!==null&&/refresh the page|inactiv/i.test(el.textContent||''));
+    const waitSafe=async ms=>{ // pause hidden, stop on site refresh dialog
+      let left=ms;
+      while(left>0){
+        if(dialogVisible())return false;
+        if(document.hidden){await new Promise(r=>setTimeout(r,1000));continue;}
+        const step=Math.min(left,250);await new Promise(r=>setTimeout(r,step));left-=step;
+      }
+      return !dialogVisible();
+    };
+    const renderThrottled=()=>{ // incremental render, at most once per 1200ms
+      const now=Date.now();
+      if(now-lastRender>=1200){lastRender=now;render();return;}
+      if(!renderTimer)renderTimer=setTimeout(()=>{renderTimer=0;lastRender=Date.now();render();},1200-(now-lastRender));
+    };
+    const cacheKey='rt-similar:'+me;
+    const cacheLoad=()=>{try{const c=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
+      if(c&&Date.now()-c.t<600000&&Array.isArray(c.items)){c.items.slice(0,60).forEach(x=>accounts.set(x.name.toLowerCase(),x));return accounts.size>0;}}catch(e){}return false;};
+    const cacheSave=()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),items:[...accounts.values()].slice(0,60)}));}catch(e){}};
     const loadForList=async()=>{
       if(state==='loading'||state==='ready')return;
       state='loading';render();
@@ -702,11 +721,12 @@
           if(page>0){
             // Space same-origin page fetches so Similar cannot compete with
             // the player connection/heartbeat; pause while tab is hidden.
-            await new Promise(r=>setTimeout(r,900));
-            while(document.hidden)await new Promise(r=>setTimeout(r,1000));
+            if(!await waitSafe(900))break; // 900ms+ between pages, hidden pauses, dialog stops
           }
+          if(dialogVisible())break;
           const doc=await getDoc(url);addFrom(doc.body);
-          if(page===0)render();
+          renderThrottled();cacheSave();
+          if(accounts.size>=60)break;
           const next=[...doc.querySelectorAll('a[href]')].find(a=>/^\W*(next|›|»)/i.test((a.textContent||'').trim()));
           url=next?new URL(next.getAttribute('href'),location.origin).href:'';
           if(fetched.has(url))break;fetched.add(url);
@@ -722,6 +742,11 @@
       if(open&&(state==='idle'||state==='error'))return loadForList();
       render();
     }};
+    if(isVideo){ // auto-show as before: panel now, fetch after player settles
+      if(cacheLoad())state='ready';
+      render();document.addEventListener('DOMContentLoaded',render);[500,1500].forEach(ms=>setTimeout(render,ms));
+      if(state!=='ready')setTimeout(()=>{if(open&&!document.hidden&&!dialogVisible())loadForList();},2500);
+    }
     window.addEventListener('resize',()=>{if(open)render();},{passive:true});
   })();
 
