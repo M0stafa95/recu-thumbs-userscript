@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.55
+// @version      4.9.56
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.55';
+  const RT_VERSION='4.9.56';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -332,7 +332,7 @@
           for(let i=0;i<list.length;i++){const s=parseTime(list[i].s),e=parseTime(list[i].e);
             if(s==null||e==null){err.textContent='Clip '+(i+1)+': enter a valid Start and End.';return;}if(e<=s){err.textContent='Clip '+(i+1)+': End must be after Start.';return;}
             if(durSec&&e>durSec+1){err.textContent='Clip '+(i+1)+' ends after the video.';return;}
-            parts.push(fmt(s)+'-'+fmt(e));}
+            const fmtT=v=>[Math.floor(v/3600),Math.floor(v%3600/60),v%60].map(x=>String(x).padStart(2,'0')).join(':');parts.push(fmtT(s)+'-'+fmtT(e));}
           spec=mode+':'+parts.join(',');}
         sendBtn.disabled=true;err.textContent='';
         try{if(!window.__rpSizeBytes&&window.__rpSizePromise)await Promise.race([window.__rpSizePromise,new Promise(r=>setTimeout(r,8000))]);}catch(e){}try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
