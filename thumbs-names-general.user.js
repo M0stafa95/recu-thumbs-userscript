@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.81
+// @version      4.9.82
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.81';
+  const RT_VERSION='4.9.82';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -979,6 +979,7 @@
       let stored = null;
       try { stored = (window.__rtGM && window.__rtGM.get) ? window.__rtGM.get('fcf_frame', null) : (typeof GM_getValue === 'function' ? GM_getValue('fcf_frame', null) : null); } catch (e) {}
       if (!stored) return;
+      if (typeof stored==='object' && stored.ts && Date.now()-stored.ts>120000) { try { if (window.__rtGM && window.__rtGM.del) window.__rtGM.del('fcf_frame'); else GM_deleteValue('fcf_frame'); } catch(e){} return; } // stale frame never reused
       const b64 = typeof stored === 'string' ? stored : stored.data;
       const type = (typeof stored === 'object' && stored.type) || 'image/jpeg';
       if (!b64) return;
@@ -1354,6 +1355,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const {cx,cy,cw,ch}=displayMap(bw,bh,rect,fit,cs||{},!!isBg);
       const x1=Math.max(R.L,cx),y1=Math.max(R.T,cy),x2=Math.min(R.R,cx+cw),y2=Math.min(R.B,cy+ch);
       if(x2-x1<8||y2-y1<8)return null;
+      if(((x2-x1)*(y2-y1))/Math.max(1,(R.R-R.L)*(R.B-R.T))<0.7)return null; // source must cover selection, wrong candidate rejected
       const kx=bw/cw,ky=bh/ch;
       const sw=(x2-x1)*kx,sh=(y2-y1)*ky;
       // Exact selected region: selection and element rects are CSS pixels
@@ -1368,10 +1370,10 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       try{const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bmp,(x1-cx)*kx,(y1-cy)*ky,sw,sh,0,0,c.width,c.height);
         // Reject black/solid before upload: paused/undecoded video frames
         // are black; returning null makes capture retry thumbnail/poster.
-        const d=ctx.getImageData(0,0,c.width,c.height).data;let sum=0,sum2=0,bright=0,n=0;
-        for(let i=0;i<d.length;i+=16){const lum=(d[i]+d[i+1]+d[i+2])/3;sum+=lum;sum2+=lum*lum;if(lum>24)bright++;n++;}
+        const d=ctx.getImageData(0,0,c.width,c.height).data;let sum=0,sum2=0,bright=0,dark=0,n=0;
+        for(let i=0;i<d.length;i+=16){const lum=(d[i]+d[i+1]+d[i+2])/3;sum+=lum;sum2+=lum*lum;if(lum>24)bright++;if(lum<12)dark++;n++;}
         const mean=sum/n,variance=sum2/n-mean*mean;
-        if(mean<8||bright/n<0.02||variance<12)return null;
+        if(mean<18||bright/n<0.08||dark/n>0.92||variance<12)return null; // mostly-black crop never uploads
       }catch(e){return null;}
       const b=await canvasBlob(c);
       return b&&b.size>300?b:null;
@@ -1436,7 +1438,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
           const b=await cropBitmap(bmp,R,nr.width>10?nr:r,nfit,ncs,isBg);
           if(!b)throw 0;return b;
         };
-        if(cand.length){try{return await Promise.any(cand.slice(0,10).map(tryCand));}catch(e){}}
+        for(const cd of cand.slice(0,10)){try{return await tryCand(cd);}catch(e){}} // sequential prioritized candidates, no wrong-source race
         const link=(el.closest&&el.closest('a[href*="/video/"]'))||(el.querySelector&&el.querySelector('a[href*="/video/"]'));
         if(link){
           const og=await withTimeout(ogImage(new URL(link.getAttribute('href'),location.href).href),7000,null);
@@ -1451,8 +1453,10 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       else{R=await selectRegion();if(!R)return;tab=R.tab||null;}
       const goSearch=()=>{try{if(tab&&!tab.closed){tab.location.href='https://camgirlfinder.net/search';return;}}catch(e){}window.open('https://camgirlfinder.net/search','_blank');};
       try{
+        try{if(window.__rtGM&&window.__rtGM.del)window.__rtGM.del('fcf_frame');else if(typeof GM_deleteValue==='function')GM_deleteValue('fcf_frame');}catch(e){} // clear stale frame before capture
         toast('بلقط الصورة...');
-        const blob=await withTimeout(captureCanvas(R),9000,null);
+        let blob=await withTimeout(captureCanvas(R),9000,null);
+        if(blob){try{const vb=await bitmapOf(blob),vw=vb&&(vb.width||vb.naturalWidth),vh=vb&&(vb.height||vb.naturalHeight),selA=(R.R-R.L)/Math.max(1,R.B-R.T);if(!vw||!vh||Math.abs((vw/vh)-selA)/selA>0.25)blob=null;}catch(e){blob=null;}} // aspect must match green box
         if(!blob||blob.size<300){toast('مقدرتش ألقط — فتحت البحث، جرّب مربع أكبر');goSearch();return;}
         let copied=false;
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await withTimeout(navigator.clipboard.write([new ClipboardItem({'image/png':png})]),3000,null);copied=true;}catch(e){}
@@ -1635,7 +1639,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const sectionOf=doc=>{
       const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));
       for(let el=h&&h.parentElement,i=0;el&&i<4;i++,el=el.parentElement){
-        if(el===doc.body||el.querySelector('video'))return null;
+        if(el===doc.body)return null; // heading ancestor may contain player; links still extracted
         if(el.querySelector('a[href*="/video/"]'))return el;
       }
       return null;
@@ -1657,10 +1661,8 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     };
     const getDoc=async url=>{ // hard 8s timeout incl. body, older Firefox too
       const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
-      try{const r=await fetch(url,{credentials:'same-origin',signal:ctl.signal});
-      if(!r.ok)throw new Error('HTTP '+r.status);
-      return new DOMParser().parseFromString(await r.text(),'text/html');}
-      finally{clearTimeout(tm);}
+      const work=(async()=>{const r=await fetch(url,{credentials:'same-origin',signal:ctl.signal});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');})();
+      try{return await Promise.race([work,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8500))]);}finally{clearTimeout(tm);}
     };
     // "See all" / "Show more" that are real links: read those pages too.
     const followLinks=async sec=>{
@@ -1752,10 +1754,10 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const scheduleLoad=ms=>{clearTimeout(loadTimer);loadTimer=setTimeout(()=>{if(open&&state!=='ready'&&state!=='loading')loadForList();},ms);};
     const loadForList=async()=>{
       if(state==='loading'||state==='ready')return;
-      if(document.hidden||dialogVisible()){scheduleLoad(5000);render();return;} // never stuck idle بيحمّل
+      if((document.hidden||dialogVisible())&&attempts<2){attempts++;scheduleLoad(3000);render();return;} // bounded hidden/dialog wait, then fetch anyway
       attempts++;loadStarted=Date.now();
       state='loading';drawn='';render();
-      const watchdog=setTimeout(()=>{if(state==='loading'&&Date.now()-loadStarted>=20000){state='error';drawn='';render();if(attempts<3)scheduleLoad(10000);}},21000);
+      const gen=loadStarted;const watchdog=setTimeout(()=>{if(state==='loading'&&loadStarted===gen){state=accounts.size?'ready':'error';drawn='';render();if(state==='error'&&attempts<3)scheduleLoad(5000);}},15000); // hard deadline, never بيحمّل forever
       try{const sec=sectionOf(document);if(sec){addFrom(sec);if(accounts.size){renderThrottled();cacheSave();}}}catch(e){}
       try{
         let url=location.origin+'/performer/'+encodeURIComponent(current)+'/similar';
