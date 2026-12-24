@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.46
+// @version      4.9.47
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.46';
+  const RT_VERSION='4.9.47';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1144,7 +1144,7 @@
         lastRun = Date.now();
         try {
           if (!document.body) return;
-          if (new URLSearchParams(location.search).get('raw')==='1') return;
+          if (/[?&#]raw=1\b/.test(location.search+location.hash)) return;
           // Restore rows we hid that no longer say exactly "request".
           for (const el of document.querySelectorAll('[data-rt-hidden-request]')) {
             if (norm(el) !== 'request') {
@@ -1213,7 +1213,7 @@
     };
     window.addEventListener('error',()=>window.__rtReveal(),true);
     window.addEventListener('unhandledrejection',()=>window.__rtReveal());
-    if (/\/performers\//.test(location.pathname) && new URLSearchParams(location.search).get('raw')!=='1') {
+    if (/\/performers\//.test(location.pathname) && !/[?&#]raw=1\b/.test(location.search+location.hash)) {
       const st=document.createElement('style'); st.id='rt-anti-flash';
       // Plain list links only: never cards, header/nav/search/pagination.
       st.textContent='body:not(.rt-ready) a[href*="/performer/"]:not(.rt-card){visibility:hidden!important}'+
@@ -1230,7 +1230,7 @@
     // stop its input/keyup handlers in capture; we provide our own dropdown.
     let ownDropdown=null, suggestTimer=null, suggestSeq=0;
     function hideLoadingOverlay(){
-      if(new URLSearchParams(location.search).get('raw')==='1')return;
+      if(/[?&#]raw=1\b/.test(location.search+location.hash))return;
       for(const e of document.querySelectorAll('div,span,p')){ if(/loading performers list/i.test(e.textContent||'')&&(e.textContent||'').length<80){
       // Hide only the overlay itself; never anything containing the
       // player, title or header, and never climb into page containers
@@ -1935,26 +1935,52 @@
       render();
     }};
 
-    // --- Point 1 cleanup: heading-only, with safety net (4.9.46) ---
+    // --- Point 1 cleanup: heading-only, with safety net (4.9.47) ---
     // Mostafa's safeguards: (1) never hide anything containing the
     // player, title (h1) or header; hiding only unrelated elements
     // after them (promo banner branch excepted, by its own text/href);
     // (2) safety net restores everything and disables cleanup for
     // this page load if player/title/header vanish; (3) sections
     // hide only because their heading matches -- no spatial sweeps;
-    // (4) ?raw=1 disables cleanup entirely, panel/buttons keep working.
+    // (4) ?raw=1 or #raw=1 disables cleanup entirely, panel/buttons keep working.
+    // 4.9.47: safety check compares before/after (4.9.46 disabled
+    // itself before the player had dimensions); heading text with
+    // 'See all recordings (101)' matches; banner matched by promo
+    // text in any branch; data-rt-cleanup marker on <html>.
     /* RT-CLEANUP-CORE-START */
     const createRtCleanup=({document:doc,location:loc,console:log,getComputedStyle:gcs})=>{
       const OWN='#rt-similar,#recu-panel,#rt-collect-all,#rt-suggest,[id^="recu-actions"],.recu-down-btn,.recu-similar-btn,.recu-last-btn,.recu-cam-btn';
       let raw=false;
-      try{raw=new URLSearchParams(loc.search||'').get('raw')==='1';}catch(e){}
+      try{raw=new URLSearchParams(loc.search||'').get('raw')==='1'
+        ||/(?:^|[#&])raw=1(?:&|$)/.test(loc.hash||'');}catch(e){}
       let disabled=raw;
       const hidden=new Map(); // el -> {value,priority} prior inline display
+      const marker=state=>{
+        try{
+          if(doc.documentElement&&doc.documentElement.setAttribute){
+            doc.documentElement.setAttribute('data-rt-cleanup',state);
+            doc.documentElement.setAttribute('data-rt-cleanup-hidden',String(hidden.size));
+          }
+        }catch(e){}
+      };
+      if(raw)marker('raw');
       const norm=e=>(e&&e.textContent||'').replace(/\s+/g,' ').trim();
-      const labelText=e=>norm(e).replace(/\s*(see all|show more|show all|view all)\s*$/i,'')
-        .replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
-      const labelRe=/^(?:comments?|recommended(?: recordings| videos| for you)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|more from .+|.+['\u2019]s (?:recordings|clips|videos|playlists)|recordings|clips|videos|playing now|live now|playlists?(?: with this video)?|up next|watch next|you may also like)$/i;
-      const isLabel=e=>!!e&&e.children.length<=3&&labelText(e).length<=80&&labelRe.test(labelText(e));
+      // "jenmiferr_eva's Recordings See all recordings (101)" must
+      // reduce to the heading itself (4.9.46 stripped the count first
+      // and then failed the see-all suffix, so real headings missed).
+      const labelText=e=>norm(e)
+        .replace(/\s*(see all|show more|show all|view all|view more)(\s+(recordings|videos|clips|playlists))?\s*(\(\d+\)|\[\d+\])?\s*$/i,'')
+        .replace(/\s*[\[(]?\d+[\])]?\s*$/,'')
+        .replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
+      const labelRe=/^(?:comments?|discussion|recommended(?: recordings| videos| for you)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|more from .+|.+['\u2019]s (?:recordings|clips|videos|playlists)|recordings|clips|videos|playing now|live now|playlists?(?: with this video)?|up next|watch next|you may also like|see all(?: recordings| videos| clips)?|show more|view all)$/i;
+      const headingStartRe=/^(?:playing now|live now|playlists? with this video|recommended recordings|similar recordings|related recordings|comments?|.+['\u2019]s (?:recordings|clips|videos|playlists)|recordings|clips|up next|watch next|you may also like)\b/i;
+      const isLabel=e=>{
+        if(!e||e.children.length>6)return false;
+        const t=labelText(e);
+        if(t.length>120)return false;
+        if(labelRe.test(t))return true;
+        return /^H[2-5]$/.test(e.tagName||'')&&headingStartRe.test(t);
+      };
       const area=e=>{const r=e.getBoundingClientRect();return r.width*r.height;};
       const player=()=>{
         const v=[...doc.querySelectorAll('video')]
@@ -1964,19 +1990,24 @@
         return [...doc.querySelectorAll('iframe')].sort((a,b)=>area(b)-area(a))[0]||null;
       };
       const protectedEls=()=>[player(),doc.querySelector('h1'),doc.querySelector('header')].filter(Boolean);
-      const hasAuth=e=>!!(e.querySelectorAll&&[...e.querySelectorAll('a,button')].some(x=>{
-        const h=(x.getAttribute&&x.getAttribute('href'))||'';
-        return /\/account\/(signin|signup)/i.test(h)||/^(sign in|create account)$/i.test(norm(x));}));
-      // Rule 1: an element is untouchable if it IS or CONTAINS the
-      // player, title, header, page skeleton, auth links or own UI.
+      const isAuthEl=e=>{
+        if(!e||!/^(A|BUTTON)$/.test(e.tagName||''))return false;
+        const h=(e.getAttribute&&e.getAttribute('href'))||'';
+        return /\/account\/(signin|signup)/i.test(h)||/^(sign in|create account)$/i.test(norm(e));
+      };
+      const hasAuth=e=>!!(e.querySelectorAll&&[...e.querySelectorAll('a,button')].some(isAuthEl));
+      // Rule 1: untouchable = IS or CONTAINS player/title/header,
+      // page skeleton or own UI. Auth links themselves are never
+      // hidden, but a below-video section merely containing a
+      // sign-in prompt (comments) may still hide as a section.
       const untouchable=e=>{
         if(!e||!e.style||e===doc.body||e===doc.documentElement)return true;
         if(e.matches&&e.matches('main,header,footer,nav,h1,video,iframe'))return true;
+        if(isAuthEl(e))return true;
         if(e.closest&&e.closest(OWN))return true;
         if(e.querySelector&&e.querySelector('h1,header,footer,nav,'+OWN))return true;
         const p=player();
         if(p&&(e===p||e.contains(p)))return true;
-        if(hasAuth(e))return true;
         return false;
       };
       const safeHide=e=>{
@@ -1997,6 +2028,7 @@
         const r=e.getBoundingClientRect();
         return r.width>0&&r.height>0;
       };
+      const snapshot=()=>protectedEls().map(e=>[e,visible(e)]);
       const restoreAll=()=>{
         for(const [el,prior] of hidden){
           if(!el.style)continue;
@@ -2005,55 +2037,97 @@
         }
         hidden.clear();
       };
-      // Rule 2: after every pass, player+title+header must still be
-      // visibly there; otherwise restore ALL and stop for this load.
-      const safetyCheck=()=>{
-        if(disabled)return true;
-        const gone=protectedEls().filter(e=>!visible(e));
-        if(!gone.length)return true;
+      const triggerSafety=why=>{
         const n=hidden.size;
         restoreAll();
         disabled=true;
-        if(log&&log.warn)log.warn('[rt-cleanup] SAFETY NET triggered: player/title/header disappeared after cleanup; restored '+n+' element(s) and disabled cleanup for this page load. Add ?raw=1 to keep cleanup off.');
+        marker('restored:'+why);
+        if(log&&log.warn)log.warn('[rt-cleanup] SAFETY NET triggered ('+why+'): restored '+n+' element(s) and disabled cleanup for this page load. Add #raw=1 to keep cleanup off.');
         return false;
       };
-      const afterPlayer=(anchor,e)=>!!anchor&&!!(anchor.compareDocumentPosition(e)&4); // DOCUMENT_POSITION_FOLLOWING
+      // Rule 2, fixed: only a protected element that was VISIBLE
+      // before this pass and is gone after it counts. 4.9.46 checked
+      // absolute visibility from hideClips() before the player had
+      // dimensions, restored everything and disabled cleanup for
+      // the whole load -- headings/banner then stayed all session.
+      const safetyCheck=before=>{
+        if(disabled)return true;
+        if(!hidden.size)return true;
+        const pairs=before||snapshot().map(([e])=>[e,true]);
+        const gone=pairs.filter(([e,was])=>was&&!visible(e));
+        if(!gone.length)return true;
+        return triggerSafety('protected-gone');
+      };
+      // Visible text outside header/nav, for the performer-page
+      // empty-content check (hideClips swallowing the whole column).
+      const visibleTextLen=root=>{
+        if(!root)return 0;
+        let n=0;
+        const walk=e=>{
+          if(!e||e.tagName==='HEADER'||e.tagName==='NAV')return;
+          let s=null;try{s=gcs(e);}catch(err){}
+          if(s&&(s.display==='none'||s.visibility==='hidden'))return;
+          if(e.children&&e.children.length){[...e.children].forEach(walk);return;}
+          n+=norm(e).length;
+        };
+        walk(root);
+        return n;
+      };
+      const emptyCheck=beforeLen=>{
+        if(disabled||!hidden.size)return true;
+        if(beforeLen<=200)return true;
+        const after=visibleTextLen(doc.querySelector('main')||doc.body);
+        if(after>=20)return true;
+        return triggerSafety('content-empty');
+      };
+      const afterPlayer=(anchor,e)=>!!anchor&&!!(anchor.compareDocumentPosition(e)&4);
       const hasActions=e=>[...e.querySelectorAll('a,button')]
         .some(x=>/^(favorite|bookmark|share|report|add to playlist)$/i.test(norm(x)));
 
+      // Banner: not necessarily an <a> and not <=3 children (live:
+      // nested "JINGLE YOUR BELLS / Buy year of Ultimate just for
+      // $199 $384 -50% / Get it now"). Find smallest promo-text
+      // branch, climb only while the parent stays promo-only.
+      const promoRe=/jingle your bells|buy (a )?year of ultimate|ultimate just for|give yourself the ultimate|ultimate gift/i;
       const hidePromoBanner=()=>{
-        doc.querySelectorAll('a').forEach(e=>{
-          if(e.closest&&e.closest(OWN))return;
-          if(e.children.length>3)return;
-          const href=(e.getAttribute&&e.getAttribute('href'))||'';
-          const t=norm(e);
-          const isPromo=/header_banner|\/account\/membership\/offer\//i.test(href)
-            ||(t.length<=90&&/jingle your bells|give yourself the ultimate|buy (a )?year of ultimate|ultimate gift/i.test(t));
-          if(!isPromo)return;
+        const cands=[...doc.querySelectorAll('a,div,section,aside,span,p,button')]
+          .filter(e=>{
+            if(e.closest&&e.closest(OWN))return false;
+            const t=norm(e);
+            if(t.length>240)return false;
+            const href=(e.getAttribute&&e.getAttribute('href'))||'';
+            return promoRe.test(t)||/header_banner|\/account\/membership\/offer\//i.test(href);
+          })
+          .sort((a,b)=>norm(a).length-norm(b).length);
+        const done=[];
+        for(const e of cands){
           let el=e;
-          for(let i=0;i<4&&el.parentElement&&el.parentElement!==doc.body;i++){
+          for(let i=0;i<5&&el.parentElement&&el.parentElement!==doc.body;i++){
             const parent=el.parentElement;
             if(untouchable(parent))break;
+            if(hasAuth(parent))break;
             if(parent.querySelector('input,nav,h1,video,iframe'))break;
-            if(norm(parent).length>160)break;
+            if(norm(parent).length>240)break;
             el=parent;
           }
-          safeHide(el);
-        });
+          if(hasAuth(el))continue;
+          if(done.some(d=>d===el||d.contains(el)))continue;
+          if(safeHide(el))done.push(el);
+        }
       };
 
-      // Rule 3: heading-only section hiding. No position-based sweep,
-      // no card/meta/gap hunting: cards and arrows inside a
-      // heading-matched container hide with it; remnants outside a
-      // heading section stay visible (reported, not chased spatially).
+      // Rule 3: heading-only. A section hides because its heading
+      // matches; its cards/arrows/see-all inside hide with it.
       const hideHeadingSections=anchor=>{
         const labels=[...doc.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],li,div,span,p')]
           .filter(e=>isLabel(e)&&afterPlayer(anchor,e)&&!(e.closest&&e.closest('header,'+OWN)));
         const roots=labels.filter(e=>!labels.some(o=>o!==e&&o.contains(e)));
+        const seenHeadings=new Set();
         for(const label of roots){
+          const heading=(label.closest&&label.closest('h2,h3,h4,h5'))||label;
           const control=label.closest?label.closest('a,button,[role="tab"],li'):null;
           const refs=[];
-          [label,control].filter(Boolean).forEach(e=>{
+          [label,control,heading].filter(Boolean).forEach(e=>{
             ['aria-controls','data-target','data-tab','data-panel'].forEach(a=>{
               const v=e.getAttribute&&e.getAttribute(a);if(v)refs.push(v.replace(/^#/,''));
             });
@@ -2062,103 +2136,146 @@
           });
           refs.forEach(id=>{const panelEl=doc.getElementById(id);
             if(panelEl&&afterPlayer(anchor,panelEl))safeHide(panelEl);});
-          if(control){
+          // Tab labels (Recordings / Recommended / ...): hide the
+          // tab, and the whole bar when every tab is a matched label.
+          const isTab=control&&(control.getAttribute&&control.getAttribute('role')==='tab'
+            ||/^(recordings|recommended|similar|related|clips|videos|comments?)$/i.test(labelText(label)));
+          if(isTab&&control&&control!==heading){
             safeHide(control);
             let bar=control.parentElement;
             for(let i=0;bar&&i<2;i++,bar=bar.parentElement){
               const texts=[...bar.querySelectorAll('a,button,[role="tab"],li')].map(labelText).filter(Boolean);
               if(texts.length>=2&&texts.every(t=>labelRe.test(t))){safeHide(bar);break;}
             }
+            if(heading===label||heading===control)continue;
           }
-          // Climb to the section container while the ancestor holds
-          // only this heading's section: video cards, a comment box,
-          // several matched labels, or a plain wrapper. Stop at any
-          // ancestor with an unmatched heading (a different section)
-          // or anything untouchable.
-          let el=label;
-          while(el.parentElement&&el.parentElement!==doc.body){
+          if(seenHeadings.has(heading))continue;
+          seenHeadings.add(heading);
+          // Climb to the section container: ancestor must hold this
+          // heading, no protected element, no OTHER section heading
+          // (matched or not), and section content (cards/comment
+          // box) or be a plain wrapper around the heading.
+          let el=heading;
+          for(let depth=0;depth<6&&el.parentElement&&el.parentElement!==doc.body;depth++){
             const parent=el.parentElement;
             if(untouchable(parent))break;
-            const otherHeading=[...parent.querySelectorAll('h2,h3,h4,h5')]
-              .some(h=>!roots.some(r=>h===r||h.contains(r)||r.contains(h)));
-            if(otherHeading)break;
+            const otherHeadings=[...parent.querySelectorAll('h2,h3,h4,h5')]
+              .filter(h=>h!==heading&&!heading.contains(h)&&!h.contains(heading));
+            if(otherHeadings.length)break;
             const links=parent.querySelectorAll('a[href*="/video/"],a[href*="/playlist/"]').length;
-            const kinds=new Set(roots.filter(r=>parent.contains(r))
-              .map(r=>labelText(r).toLowerCase().replace(/^.+['\u2019]s /,'')));
-            if(!links&&!parent.querySelector('textarea')&&kinds.size<2&&norm(parent)!==norm(label))break;
+            const evidence=links>0||!!parent.querySelector('textarea')
+              ||norm(parent)===norm(heading)||parent.children.length<=2;
+            if(!evidence)break;
             el=parent;
           }
-          if(el!==label){safeHide(el);continue;}
-          // Heading + following siblings, until the next heading.
-          safeHide(label);
-          let next=label.nextElementSibling,guard=0;
+          if(el!==heading&&safeHide(el))continue;
+          // Heading row (heading + see-all) then following siblings
+          // until the next heading or a protected element.
+          let row=heading;
+          const hp=heading.parentElement;
+          if(hp&&hp!==doc.body&&!untouchable(hp)&&hp.children.length<=4
+            &&!hp.querySelector('a[href*="/video/"],textarea')
+            &&norm(hp).length<=norm(heading).length+60)row=hp;
+          safeHide(row);
+          let next=row.nextElementSibling,guard=0;
           while(next&&guard++<16){
             if(next.matches&&next.matches('footer,header,h1,h2,h3,h4,h5'))break;
             if(next.querySelector&&next.querySelector('h1,h2,h3,h4,h5'))break;
+            if(untouchable(next))break;
             const sibling=next;next=next.nextElementSibling;
             if(!safeHide(sibling))break;
           }
         }
+        // Comment box anchored by its own Comment heading/button:
+        // smallest ancestor holding textarea + comment button, no
+        // other heading/cards/protected element inside.
+        doc.querySelectorAll('textarea').forEach(ta=>{
+          if(!afterPlayer(anchor,ta)||(ta.closest&&ta.closest(OWN)))return;
+          let el=ta;
+          for(let i=0;i<5&&el.parentElement&&el.parentElement!==doc.body;i++){
+            const parent=el.parentElement;
+            if(untouchable(parent))break;
+            if(parent.querySelector('h1,h2,h3,h4,h5,video,iframe'))break;
+            if(parent.querySelectorAll('a[href*="/video/"]').length)break;
+            el=parent;
+            const hasCommentBtn=[...el.querySelectorAll('a,button')]
+              .some(x=>/^(comment|post comment|add comment)$/i.test(norm(x)));
+            if(hasCommentBtn){safeHide(el);return;}
+          }
+          // No comment button found: hide only the textarea row.
+          const row=ta.parentElement;
+          if(row&&row!==doc.body&&!untouchable(row)
+            &&!row.querySelector('h1,h2,h3,h4,h5,video,iframe'))safeHide(row);
+        });
       };
 
       const hideBelowVideo=isVideo=>{
-        if(disabled||!isVideo||!doc.body)return;
-        if(doc.readyState==='loading')return;
+        if(raw){marker('raw');return;}
+        if(disabled){marker('restored');return;}
+        if(!isVideo||!doc.body){marker('skipped:not-video');return;}
+        if(doc.readyState==='loading'){marker('skipped:loading');return;}
         const anchor=player();
-        if(!anchor)return;
+        if(!anchor){marker('skipped:no-player');return;}
         const r=anchor.getBoundingClientRect();
-        if(r.height<=0||r.width<=0)return;
-        if(!doc.querySelector('h1')&&!hasActions(doc.body))return;
+        if(r.height<=0||r.width<=0){marker('skipped:player-zero');return;}
+        if(!doc.querySelector('h1')&&!hasActions(doc.body)){marker('skipped:no-title-actions');return;}
+        const before=snapshot();
+        const beforeLen=visibleTextLen(doc.querySelector('main')||doc.body);
         hidePromoBanner();
         hideHeadingSections(anchor);
-        safetyCheck();
+        if(safetyCheck(before)&&emptyCheck(beforeLen))marker('ran');
       };
 
       const hideClips=()=>{
+        if(raw){marker('raw');return;}
         if(disabled||!doc.body||doc.readyState==='loading')return;
-        doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p').forEach(h=>{
-          if(h.children.length>2)return;
-          const t=norm(h);
-          if(t.length>60||!/['\u2019]s Clips$/i.test(t))return;
-          let el=h;
-          while(el.parentElement&&el.parentElement!==doc.body){
-            const p=el.parentElement;
-            if(untouchable(p))break;
-            if(p.querySelector('video,iframe,h1,header,nav,footer,input'))break;
-            if(p.querySelectorAll('a[href*="/video/"]').length>8)break;
-            const heads=[...p.querySelectorAll('h1,h2,h3,h4,h5')]
-              .filter(x=>!/['\u2019]s Clips$/i.test(norm(x)));
+        const before=snapshot();
+        const beforeLen=visibleTextLen(doc.querySelector('main')||doc.body);
+        const headings=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')]
+          .filter(h=>h.children.length<=3&&norm(h).length<=80
+            &&/['\u2019]s Clips\b/i.test(norm(h)));
+        for(const h of headings){
+          const heading=(h.closest&&h.closest('h2,h3,h4,h5'))||h;
+          // Container only if it is clips-only: one heading, <=8
+          // video links, no form/search/other section inside. This
+          // must never swallow the performer content column.
+          let el=heading;
+          for(let depth=0;depth<3&&el.parentElement&&el.parentElement!==doc.body;depth++){
+            const parent=el.parentElement;
+            if(untouchable(parent))break;
+            if(parent.querySelector('video,iframe,h1,header,nav,footer,input,textarea'))break;
+            if(parent.querySelectorAll('a[href*="/video/"]').length>8)break;
+            const heads=[...parent.querySelectorAll('h2,h3,h4,h5')]
+              .filter(x=>x!==heading&&!heading.contains(x));
             if(heads.length)break;
-            el=p;
+            el=parent;
           }
-          [el.previousElementSibling,el.nextElementSibling,
-           h.previousElementSibling,h.nextElementSibling].forEach(sib=>{
-            if(sib&&/^see all$/i.test(norm(sib)))safeHide(sib);
-          });
-          if(el!==h){safeHide(el);return;}
-          safeHide(h);
-          let n=h.nextElementSibling,guard=0;
-          while(n&&guard++<4){
+          if(el!==heading&&safeHide(el))continue;
+          safeHide(heading);
+          let n=heading.nextElementSibling,guard=0;
+          while(n&&guard++<8){
             if(n.matches&&n.matches('h1,h2,h3,h4,h5,footer,header,nav'))break;
             if(n.querySelector&&n.querySelector('h1,h2,h3,h4,h5'))break;
+            if(untouchable(n))break;
             if(n.querySelectorAll&&n.querySelectorAll('a[href*="/video/"]').length>8)break;
             const next=n.nextElementSibling;
             if(!safeHide(n))break;
             n=next;
           }
-        });
-        safetyCheck();
+        }
+        if(safetyCheck(before)&&emptyCheck(beforeLen)&&hidden.size)marker('ran');
       };
 
       const hideSection=sec=>{ // Similar Recordings (heading-matched)
         if(disabled||!sec)return false;
+        const before=snapshot();
         const ok=safeHide(sec);
-        safetyCheck();
+        safetyCheck(before);
         return ok;
       };
 
       return{raw,isDisabled:()=>disabled,hiddenCount:()=>hidden.size,
-        safeHide,untouchable,safetyCheck,restoreAll,
+        safeHide,untouchable,safetyCheck,restoreAll,marker,
         hideBelowVideo,hideClips,hideSection,labelRe,isLabel};
     };
     /* RT-CLEANUP-CORE-END */
