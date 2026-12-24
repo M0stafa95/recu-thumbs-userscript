@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.75
+// @version      4.9.76
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,9 +22,10 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.75';
+  const RT_VERSION='4.9.76';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
+  const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
   if (IS_RECU && /^\/performers(\/|$)/.test(location.pathname) && !window.__rtCardsSeparate) { window.__rtCardsSeparate = true; window.__rtCardsClaimedByMain = true; }
@@ -63,9 +64,11 @@
       const startPath = location.pathname;
       const done = () => location.pathname !== startPath || /Result for Job/i.test((document.body || {}).innerText || '');
       const clickSearch = async () => {
-        const btn = await waitFor(() => [...document.querySelectorAll('button,input[type=submit]')]
-          .find(b => /^search$/i.test((b.textContent || b.value || '').trim()) && !b.disabled), 6000);
-        if (btn && !done()) { btn.click(); return true; }
+        const btn = await waitFor(() => [...document.querySelectorAll('button,input[type=submit],a[role=button]')]
+          .find(b => /search|find|submit|بحث/i.test((b.textContent || b.value || b.getAttribute('aria-label') || '').trim()) && !b.disabled), 8000);
+        if (btn && !done()) { btn.click(); await sleep(1500); return true; }
+        const form = document.querySelector('form');
+        if (form && !done()) { try { form.requestSubmit ? form.requestSubmit() : form.submit(); await sleep(1500); return true; } catch (e) {} }
         return false;
       };
       // 1) File input (primary)
@@ -527,7 +530,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         makeBtn('recu-last-btn',ICON.history,'Go to last page of Recent recordings',b=>goLast(b),true),
         makeBtn('recu-cam-btn',ICON.camera,'Capture face region (Alt+click = full frame), copy image, open CamGirlFinder',(b,e)=>camera(!!e.altKey),true)
       );
-      document.body.appendChild(box);return box;
+      (document.body||document.documentElement).appendChild(box);return box;
     }
     // Video-page background budget: the site player has its own
     // inactivity/connection watchdog. Do not scan the whole DOM or mutate
@@ -566,7 +569,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       return spotVisible;
     }
     function ensure(force){
-      if(!document.body||document.hidden)return;
+      if(!document.body&&!document.documentElement)return; // place immediately even if tab hidden at load
       const now=Date.now();
       if(!force&&now-lastEnsure<2000){
         if(!ensureTimer)ensureTimer=setTimeout(()=>{ensureTimer=0;ensure(false);},2000-(now-lastEnsure));
@@ -637,7 +640,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       mutationTimer=setTimeout(()=>ensure(false),1000);
     });
     actionsObserver.observe(document.documentElement,{childList:true,subtree:true});
-    const bootEnsure=()=>{ensure(true);[400,1200,2500].forEach(ms=>setTimeout(()=>{if(isVideo()&&!positionCamera())ensure(true);},ms));};
+    const bootEnsure=()=>{ensure(true);[100,300,600,1200,2500,5000].forEach(ms=>setTimeout(()=>{ensure(true);if(isVideo())positionCamera();},ms));};
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bootEnsure,{once:true});else bootEnsure();
   })();
 
@@ -651,9 +654,9 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     // e.g. /performer/<name>/likes) auto-show Similar too, same safe
     // delayed/spaced fetch as the play page. Not /similar itself, not
     // the performers index.
-    const listTab=/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i;
+    const listTab=/^(latest|views|likes|bookmarked|bookmarks|recent|videos|recordings|all|clips)$/i;
     const isPerformerList=!isVideo&&((parts[0]==='performer'&&!!parts[1]&&(parts.length===2||listTab.test(parts[2]||'')))||
-      (!!parts[0]&&listTab.test(parts[1]||'')&&!/^(performer|performers|search|login|similar)$/i.test(parts[0])));
+      (!!parts[0]&&!/^(performer|performers|search|login|similar|type|tag|tags)$/i.test(parts[0])&&(parts.length===1||listTab.test(parts[1]||''))));
     const autoShow=isVideo||isPerformerList;
     const current=(parts[0]==='performer'?parts[1]:(parts[1]==='video'||listTab.test(parts[1]||'')?parts[0]:''))||'';
     if(!current)return;
@@ -727,13 +730,12 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     };
     const render=()=>{
       label();
-      if(!document.body)return;
       if(!open){if(panel)panel.style.display='none';window.dispatchEvent(new Event('rt-similar-layout'));return;}
       if(!panel){
         panel=document.createElement('div');panel.id='rt-similar';
         panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
       }
-      if(!panel.isConnected)document.body.appendChild(panel);
+      if(!panel.isConnected)(document.body||document.documentElement).appendChild(panel);
       const show=open; // Similar panel appears immediately; fetch stays delayed/spaced
       panel.style.display=show?'block':'none';
       if(!show){window.dispatchEvent(new Event('rt-similar-layout'));return;}
@@ -803,7 +805,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       render();
     };
     document.addEventListener('wheel',e=>{if(panel&&panel.contains(e.target))e.stopPropagation();},{passive:true,capture:true});
-    document.addEventListener('mousedown',e=>{if(open&&panel&&!panel.contains(e.target)&&!e.target.closest('.recu-similar-btn')){open=false;render();}},true);
+    // Auto-show stays open on outside click (Play etc.); Similar button toggles it.
     window.__rtSimilar={toggle(){
       open=!open;
       if(open&&(state==='idle'||state==='error'))return loadForList();
@@ -811,7 +813,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     }};
     if(autoShow){ // auto-show as before: panel now, fetch after page settles
       if(cacheLoad())state='ready';
-      render();document.addEventListener('DOMContentLoaded',render);[100,300,500,1500].forEach(ms=>setTimeout(render,ms)); // immediate panel, fetch below stays delayed
+      render();document.addEventListener('DOMContentLoaded',render);[50,150,300,600,1200,2500,5000].forEach(ms=>setTimeout(render,ms)); // immediate panel, fetch below stays delayed
       if(state!=='ready')setTimeout(()=>{if(open&&!document.hidden&&!dialogVisible())loadForList();},2500);
     }
     window.addEventListener('resize',()=>{if(open)render();},{passive:true});
