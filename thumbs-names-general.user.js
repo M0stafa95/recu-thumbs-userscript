@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.43
+// @version      4.9.44
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.43';
+  const RT_VERSION='4.9.44';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1964,8 +1964,8 @@
       const own='#rt-similar,#recu-panel,#rt-collect-all,#rt-suggest,[id^="recu-actions"],.recu-down-btn,.recu-similar-btn,.recu-last-btn,.recu-cam-btn';
       const hide=e=>{if(e&&e.style)e.style.setProperty('display','none','important');};
       const norm=e=>(e&&e.textContent||'').replace(/\s+/g,' ').trim();
-      const labelText=e=>norm(e).replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
-      const labelRe=/^(?:comments?|recommended(?: recordings| videos)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|.+['\u2019]s (?:recordings|clips)|recordings|clips)$/i;
+      const labelText=e=>norm(e).replace(/\s*(see all|show more|show all|view all)\s*$/i,'').replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
+      const labelRe=/^(?:comments?|recommended(?: recordings| videos| for you)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|more from .+|.+['\u2019]s (?:recordings|clips|videos|playlists)|recordings|clips|videos|playing now|live now|playlists?(?: with this video)?|up next|watch next|you may also like)$/i;
       const isLabel=e=>!!e&&e.children.length<=3&&labelText(e).length<=80&&labelRe.test(labelText(e));
       const area=e=>{const r=e.getBoundingClientRect();return r.width*r.height;};
       const mainPlayer=[...document.querySelectorAll('video')]
@@ -1976,6 +1976,15 @@
       const anchor=mainPlayer||playerFrame;
       const afterPlayer=e=>!anchor||!!(anchor.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
       const hasActions=e=>[...e.querySelectorAll('a,button')].some(x=>/^(favorite|bookmark|share|report|add to playlist)$/i.test(norm(x)));
+      // Sign in / Create account (header, logged out) must never be
+      // hidden by cleanup; logged in, the site replaces them with the
+      // account menu itself. Only header-zone containers are protected
+      // so a comments sign-in prompt below the video still hides.
+      const hasAuth=e=>[...e.querySelectorAll('a,button')].some(x=>{
+        const h=x.getAttribute&&x.getAttribute('href')||'';
+        return /\/account\/(signin|signup)/i.test(h)||/^(sign in|create account)$/i.test(norm(x));});
+      const anchorTop=anchor?anchor.getBoundingClientRect().top:0;
+      const authZone=e=>hasAuth(e)&&e.getBoundingClientRect().top<anchorTop+4;
       // Only the MAIN player (not card-preview videos), the player frame,
       // the h1 title, site actions, header/footer/nav or this script's
       // own UI make a container unsafe. In 4.9.37 any <video>/<iframe>
@@ -1983,7 +1992,27 @@
       // and the comments block were never reached.
       const unsafe=e=>!e||e===document.body||e.matches('main,header,footer')
         ||(mainPlayer&&e.contains(mainPlayer))||(playerFrame&&e.contains(playerFrame))
-        ||!!e.querySelector('h1,header,footer,nav')||!!e.querySelector(own)||hasActions(e);
+        ||!!e.querySelector('h1,header,footer,nav')||!!e.querySelector(own)||hasActions(e)||authZone(e);
+      // Red promo banner (header_banner / membership offer / Ultimate
+      // wording): hide only the banner branch, never a container that
+      // also holds sign-in, search, logo or nav.
+      document.querySelectorAll('a').forEach(e=>{
+        if(e.closest(own)||e.children.length>3)return;
+        const href=e.getAttribute&&e.getAttribute('href')||'';
+        const t=norm(e);
+        const isPromo=/header_banner|\/account\/membership\/offer\//i.test(href)
+          ||(t.length<=90&&/jingle your bells|give yourself the ultimate|buy (a )?year of ultimate|ultimate gift/i.test(t));
+        if(!isPromo)return;
+        let el=e;
+        for(let i=0;i<4&&el.parentElement&&el.parentElement!==document.body;i++){
+          const parent=el.parentElement;
+          if(parent.matches('header,nav,footer,main')||hasAuth(parent)
+            ||parent.querySelector('input,nav')||hasActions(parent))break;
+          if(norm(parent).length>160)break;
+          el=parent;
+        }
+        if(!hasAuth(el))hide(el);
+      });
       const labels=[...document.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],li,div,span,p')]
         .filter(e=>isLabel(e)&&afterPlayer(e)&&!e.closest('header,'+own));
       const roots=labels.filter(e=>!labels.some(o=>o!==e&&o.contains(e)));
@@ -2035,7 +2064,7 @@
       // Tab panels identifiable only by id/class (e.g. inactive tabs
       // whose heading is not rendered). Containers only, never the
       // player/title/actions/script UI (unsafe + own guards).
-      document.querySelectorAll('[id*="recordings" i],[class*="recordings" i],[id*="recommended" i],[class*="recommended" i],[id*="clips" i],[class*="clips" i],[id*="similar" i],[class*="similar" i],[id*="comments" i],[class*="comments" i]')
+      document.querySelectorAll('[id*="recordings" i],[class*="recordings" i],[id*="recommended" i],[class*="recommended" i],[id*="clips" i],[class*="clips" i],[id*="similar" i],[class*="similar" i],[id*="comments" i],[class*="comments" i],[id*="playlist" i],[class*="playlist" i],[id*="playing" i],[class*="playing" i],[id*="related" i],[class*="related" i]')
         .forEach(e=>{
           if(e.matches('a,button,li')||e.closest('header,'+own))return;
           if(afterPlayer(e)&&!unsafe(e))hide(e);
@@ -2066,10 +2095,11 @@
       // widest ancestor holding only this one video link), so no card
       // row can stay visible. The current video's own link is kept.
       const currentId=(location.pathname.match(/\/video\/([^/]+)/)||[])[1]||'';
-      document.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+      document.querySelectorAll('a[href*="/video/"],a[href*="/playlist/"]').forEach(a=>{
         if(!afterPlayer(a)||a.closest('header,footer,'+own))return;
         if(mainPlayer&&a.contains(mainPlayer))return;
-        if(currentId&&(a.getAttribute('href')||'').includes('/video/'+currentId))return;
+        if(currentId&&(a.getAttribute('href')||'').includes('/video/'+currentId)
+          &&!(anchor&&a.getBoundingClientRect().top>=anchor.getBoundingClientRect().bottom-8))return;
         let el=a;
         for(let i=0;i<4&&el.parentElement&&el.parentElement!==document.body;i++){
           const parent=el.parentElement;
@@ -2115,8 +2145,8 @@
         if(e.querySelector('a[href*="/video/"]'))return;
         if(mainPlayer&&e.contains(mainPlayer))return;
         const t=norm(e);
-        const isSee=t.length<=30&&/^(see all|show more|view all|load more)\b/i.test(t)&&e.children.length<=2;
-        const isArrow=(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t))
+        const isSee=t.length<=30&&/^(see all|show more|view all|load more|show all|view more)\b/i.test(t)&&e.children.length<=2;
+        const isArrow=(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>\uF000-\uF8FF]+$/.test(t))
           ||(e.children.length<=2&&e.matches('[class*="arrow" i],[class*="prev" i],[class*="next" i],[aria-label*="previous" i],[aria-label*="next" i]'));
         if(!isSee&&!isArrow)return;
         let inPlayer=false;
@@ -2166,15 +2196,15 @@
           const t=norm(e);
           const isArrow=/arrow|chevron|carousel|swiper|slick/i.test(hint)
             ||((r.width<=64&&r.height<=64)&&/\b(prev|previous|next)\b/i.test(hint))
-            ||(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t));
+            ||(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>\uF000-\uF8FF]+$/.test(t));
           if(isArrow)hide(e);
         });
         // Bare card texts (title/meta siblings of a hidden card link,
         // or duration/views/age meta lines) below the player. The
         // title/actions zone (h1 or site actions nearby, no card
         // links) is never touched.
-        const metaRe=/\b\d{1,2}:\d{2}(?::\d{2})?\b|\bviews?\b|\bago\b|bookmarks?/i;
-        document.querySelectorAll('div,span,p,li,a').forEach(e=>{
+        const metaRe=/\b\d{1,2}:\d{2}(?::\d{2})?\b|\bviews?\b|\bago\b|bookmarks?|\b\d{4}-\d{2}-\d{2}\b|playing now|playlists?/i;
+        document.querySelectorAll('div,span,p,li,a,h2,h3,h4,h5,button,article,section').forEach(e=>{
           if(e.children.length>4||e.matches('a[href*="/video/"]'))return;
           if(!below(e)||!safe(e)||!shown(e))return;
           const t=norm(e);
@@ -2189,6 +2219,40 @@
           if(titleZone&&!nearHiddenCard)return;
           if(nearHiddenCard||(t.length<=80&&metaRe.test(t)))hide(e);
         });
+        // Final sweep: anything link-bearing below the title/actions
+        // row (carousels, Playing now, playlists, similar rows and
+        // their arrows/name/meta remnants) hides as one root. The
+        // player, title, actions, meta line (no links), header/auth
+        // and script UI are above the cutoff or protected.
+        let actionsBottom=aRect.bottom;
+        document.querySelectorAll('a,button,h1').forEach(x=>{
+          if(x.closest(own))return;
+          if(/^(favorite|bookmark|share|report|add to playlist|download|cut video|subscribe)$/i.test(norm(x).replace(/^[^A-Za-z]+/,''))||x.tagName==='H1'){
+            const r=x.getBoundingClientRect();
+            if(r.height>0&&r.top>=aRect.top)actionsBottom=Math.max(actionsBottom,r.bottom);
+          }});
+        const sweepRoots=new Set();
+        document.querySelectorAll('a[href*="/video/"],a[href*="/playlist/"],a[href*="/performer/"]').forEach(a=>{
+          if(a.closest('header,footer,nav,'+own))return;
+          const r=a.getBoundingClientRect();
+          if(r.height===0||r.top<actionsBottom-4)return;
+          let el=a;
+          for(let i=0;i<8&&el.parentElement&&el.parentElement!==document.body;i++){
+            const parent=el.parentElement;
+            if(unsafe(parent)||parent.querySelector('h1,header,footer,nav'))break;
+            if(parent.getBoundingClientRect().top<actionsBottom-4)break;
+            el=parent;
+          }
+          if(el!==a||r.top>=actionsBottom-4)sweepRoots.add(el);
+        });
+        [...sweepRoots].filter(el=>![...sweepRoots].some(o=>o!==el&&o.contains(el))).forEach(hide);
+        document.querySelectorAll('a,button,[role="button"]').forEach(e=>{
+          if(e.closest('header,footer,nav,'+own))return;
+          const r=e.getBoundingClientRect();
+          if(r.height===0||r.top<actionsBottom-4||r.width>90||r.height>90)return;
+          const t=norm(e);
+          if(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>\uF000-\uF8FF\s]+$/.test(t))hide(e);
+        });
         // Collapse the empty black gaps: containers below the player
         // with height but no visible media/link/button/field and no
         // visible text (their cards/texts/arrows are hidden above).
@@ -2196,16 +2260,19 @@
         // holding the title/actions/footer/script UI are unsafe and
         // skipped; their inner gaps still collapse on their own.
         const meaningful=e=>[...e.querySelectorAll('img,video,iframe,a,button,textarea,input,select')]
-          .some(x=>shown(x)&&x.getBoundingClientRect().width>0
-            &&x.getBoundingClientRect().height>0);
+          .some(x=>{if(!shown(x)||x.getBoundingClientRect().width===0
+              ||x.getBoundingClientRect().height===0)return false;
+            const t=norm(x);
+            return !/^(see all|show more|show all|view all|view more|load more)$/i.test(t)
+              &&!(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>\uF000-\uF8FF\s]+$/.test(t));});
         const visibleText=e=>[...e.childNodes]
             .some(n=>n.nodeType===3&&n.textContent.trim())
           ||[...e.querySelectorAll('div,span,p,li,a,button,h1,h2,h3,h4,h5')]
             .some(x=>x.children.length===0&&shown(x)&&norm(x));
         for(let pass=0;pass<3;pass++){
-          const gaps=[...document.querySelectorAll('div,section,ul,li,span')]
+          const gaps=[...document.querySelectorAll('div,section,ul,li,span,article,aside,form')]
             .filter(e=>below(e)&&safe(e)&&shown(e)
-              &&e.getBoundingClientRect().height>=24
+              &&e.getBoundingClientRect().height>=8
               &&!meaningful(e)&&!visibleText(e));
           if(!gaps.length)break;
           gaps.forEach(hide);
@@ -2262,6 +2329,7 @@
       }
       render();
     };
+    tick();
     setInterval(tick,700);
   })();
 
