@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.33
+// @version      4.9.34
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.33';
+  const RT_VERSION='4.9.34';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1366,7 +1366,7 @@
     document.addEventListener('click', onPick, true);
   })();
 
-  const CACHE_KEY = 'performer-info-cache-v9'; // v7: name-variant thumb retry; false noRecordings from v6 dropped
+  const CACHE_KEY = 'performer-info-cache-v10'; // v10: own-recording empty detection; v9 false hasRecordings dropped
   const CACHE_TTL = 7 * 24 * 3600 * 1000;
   const CONCURRENCY = 8; // merged: profile fetches are shared with the filter, no duplicate storm
 
@@ -1621,8 +1621,29 @@
   function analyzePage(doc, html, name) {
     const text = (doc.body ? doc.body.textContent : html) || '';
     const recLinks = doc.querySelectorAll('a[href*="/video"],a[href*="/recording"],a[href*="/watch"],a[href*="/play/"],a[href*="/clip"]');
-    const noRec = /no recordings available|no recordings found/i.test(text);
-    return { thumbs: collectThumbs(doc, html, name), hasRecordings: recLinks.length > 0 && !noRec, noRecText: noRec };
+    // Own recordings only: recommended/other-performer video links on an
+    // empty profile must not mark it has-videos (that regressed the
+    // «الحساب فاضي» label to «لا صورة» in 4.9.33). Recording URLs are
+    // /<slug>/video/<id>/...; accept a name variant as first segment.
+    const variants = new Set(nameVariants(name, '').map((v) => v.toLowerCase()));
+    let ownRec = 0;
+    for (const a of recLinks) {
+      try {
+        const seg = new URL(a.getAttribute('href') || '', location.origin).pathname.split('/').filter(Boolean);
+        if (seg.length >= 2 && (variants.has(decodeURIComponent(seg[0]).toLowerCase()) || variants.has(decodeURIComponent(seg[1]).toLowerCase()))) ownRec++;
+      } catch (e) {}
+    }
+    const noRec = /no recordings|no videos|0 recordings|no results found/i.test(text);
+    // Real profile/avatar images from the page itself, tried before the
+    // guessed live-thumb URL when recording sheets are all rejected.
+    const profileThumbs = [];
+    for (const img of doc.querySelectorAll('img')) {
+      const u = img.getAttribute('data-src') || img.getAttribute('src') || '';
+      if (/avatar|profile|mmcdn\.com\/riw?\//i.test(u) && !/no-image|no-thumb|default|logo|recu-og/i.test(u)) {
+        try { const abs = new URL(u, location.origin).href; if (!profileThumbs.includes(abs)) profileThumbs.push(abs); } catch (e) {}
+      }
+    }
+    return { thumbs: collectThumbs(doc, html, name), profileThumbs: profileThumbs.slice(0, 4), hasRecordings: ownRec > 0 && !noRec, noRecText: noRec };
   }
   async function fetchDoc(url) {
     let lastErr;
@@ -1742,6 +1763,7 @@
           }
         }
         const hasRecordings = pages.some((x) => x.hasRecordings);
+        const profileThumbs = [...new Set(pages.flatMap((x) => x.profileThumbs || []))].slice(0, 4);
         // Most-viewed (/views, last fetched) first, then likes, then main.
         let thumbs = hasRecordings
           ? [...new Set(pages.slice().reverse().flatMap((x) => x.thumbs))].slice(0, 16)
@@ -1751,14 +1773,14 @@
         const prevSex = (cacheObj[name] && cacheObj[name].sex) || 'unknown';
         cacheObj[name] = {
           sex: sex !== 'unknown' ? sex : prevSex, sexTs: Date.now(),
-          thumb: thumbs[0] || '', thumbs, hasRecordings, noRecordings,
+          thumb: thumbs[0] || '', thumbs, profileThumbs, hasRecordings, noRecordings,
           // Confirmed no-recordings is cached (flag only); empty thumbs are not:
           // ts backdated so next visit retries extraction.
           ts: (thumbs.length || noRecordings) ? Date.now() : Date.now() - CACHE_TTL,
         };
         writeCache(cacheObj);
         document.dispatchEvent(new CustomEvent('performer-info', {
-          detail: { name, sex: cacheObj[name].sex, thumb: thumbs[0] || '', thumbs, noRecordings },
+          detail: { name, sex: cacheObj[name].sex, thumb: thumbs[0] || '', thumbs, profileThumbs, noRecordings },
         }));
         return cacheObj[name];
       })().catch((err) => {
@@ -2058,7 +2080,7 @@
               img.alt=displayName(name);
               img.referrerPolicy='strict-origin-when-cross-origin';
               if(cors)img.crossOrigin='anonymous';
-              const to=setTimeout(()=>resolve(null),cors?7000:10000);
+              const to=setTimeout(()=>resolve(null),cors?4000:6000);
               img.onload=()=>{clearTimeout(to);resolve(img.naturalWidth>=120&&img.naturalHeight>=60?img:null);};
               img.onerror=()=>{clearTimeout(to);resolve(null);};
               img.src=src;
@@ -2069,7 +2091,7 @@
               try{
                 const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
                 if(!req)return resolve(null);
-                req({method:'GET',url:src,responseType:'blob',timeout:8000,
+                req({method:'GET',url:src,responseType:'blob',timeout:5000,
                   onload:r=>{let b=r&&r.response;
                     if(b&&!(b instanceof Blob)&&b.byteLength)b=new Blob([b]);
                     if(!b||b.size<500)return resolve(null);
@@ -2093,7 +2115,8 @@
               };
               return {pick,show};
             };
-            for(const src of candidates){
+            const tried=new Set();
+            for(const src of candidates.slice(0,8)){ tried.add(src);
               const got=await trySrc(src);
               if(!got||got.pick.logo)continue; // logo/placeholder never shown, next candidate (profile)
               if(got.pick.quality){got.show();loaded=true;break;}
@@ -2110,24 +2133,31 @@
               // weak single survived; keep whichever scores better. A
               // rejected/unanalyzable profile image is never shown either.
               if(!fallbackSingle||fallbackSingle.pick.score<=20){
+                const profileUrls=[...(info.profileThumbs||[])];
                 for(const v of nameVariants(name,href)){
-                  for(const u of ['https://thumb.live.mmcdn.com/ri/','https://thumb.live.mmcdn.com/riw/']){
-                    const got=await trySrc(u+encodeURIComponent(v)+'.jpg');
-                    if(got&&got.pick.single&&!got.pick.logo&&got.pick.score>0&&(!fallbackSingle||got.pick.score>fallbackSingle.pick.score))fallbackSingle=got;
-                  }
-                  if(fallbackSingle&&fallbackSingle.pick.score>20)break;
+                  profileUrls.push('https://thumb.live.mmcdn.com/ri/'+encodeURIComponent(v)+'.jpg');
+                  profileUrls.push('https://thumb.live.mmcdn.com/riw/'+encodeURIComponent(v)+'.jpg');
+                }
+                for(const u of profileUrls){
+                  if(tried.has(u))continue; tried.add(u);
+                  const got=await trySrc(u);
+                  // Profile/live image: representative by definition, so a
+                  // loaded single non-logo image is accepted even when the
+                  // sheet-tile skin/detail rules rejected it (score -1/-2);
+                  // that rejection is what left 29 black retry cards.
+                  if(got&&got.pick.single&&!got.pick.logo){fallbackSingle=got;break;}
                 }
               }
               const last=fallbackSingle||fallback;
               if(last){last.show();loaded=true;}
             }
-            if (!loaded) throw new Error('all thumb candidates failed');
+            if (!loaded) { const err=new Error('all thumb candidates failed'); err.deterministic=candidates.length>0; throw err; }
             card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++;
           } catch (e) {
             if (gen !== generation) return;
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
-            if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
+            if (round < 1 && !(e && e.deterministic)) { box.textContent = 'loading…'; retry.push({ name, href }); }
             // «الحساب فاضي» is only for confirmed no-video accounts (above);
             // a has-videos card whose images all failed is black «لا صورة»,
             // never an orange logo or a false empty label.
@@ -2141,8 +2171,8 @@
     }
     (async () => {
       let items = links;
-      for (let round = 0; round < 3 && items.length; round++) {
-        if (round) await sleep(round === 1 ? 2000 : 5000);
+      for (let round = 0; round < 2 && items.length; round++) {
+        if (round) await sleep(1000);
         if (gen !== generation) return;
         items = await processRound(items, round);
       }
@@ -2152,7 +2182,7 @@
     setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
       if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
         if(card.dataset.sex==='pending')card.dataset.sex='unknown';
-        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent)){b.classList.add('rt-empty');b.textContent='لا صورة';} } }
+        const b=card.querySelector('.rt-thumb'); if(b&&/loading/.test(b.textContent)&&!b.querySelector('img')){b.classList.add('rt-empty');b.textContent='لا صورة';} } }
       if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },20000);
     return true;
   }
