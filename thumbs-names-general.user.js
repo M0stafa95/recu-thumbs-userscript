@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.77
+// @version      4.9.78
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,12 +22,14 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.77';
+  const RT_VERSION='4.9.78';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
+  // Camera frame must never download to device (also blocks stale duplicate script).
+  document.addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a[download]');if(a&&/^recu-frame-/i.test(a.getAttribute('download')||'')){e.preventDefault();e.stopImmediatePropagation();}},true);
   if (IS_RECU && /^\/performers(\/|$)/.test(location.pathname) && !window.__rtCardsSeparate) { window.__rtCardsSeparate = true; window.__rtCardsClaimedByMain = true; }
 
 
