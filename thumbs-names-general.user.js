@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.28
+// @version      4.9.29
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.28';
+  const RT_VERSION='4.9.29';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1980,38 +1980,80 @@
             card.dataset.sex = info.sex || 'unknown';
             if (info.noRecordings) { box.textContent = 'no recordings'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
             const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
-            let loaded = false;
-            for (const src of candidates) {
-              loaded = await new Promise((resolve) => {
-                const img = document.createElement('img');
-                img.alt = displayName(name);
-                img.referrerPolicy = 'strict-origin-when-cross-origin';
-                const to = setTimeout(() => resolve(false), 10000);
-                img.onload = () => {
-                  clearTimeout(to);
-                  // Reject near-black placeholder/contact-sheet frames.
-                  let black = false;
-                  try {
-                    const c = document.createElement('canvas'); c.width = 32; c.height = 18;
-                    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 32, 18);
-                    const d = ctx.getImageData(0, 0, 32, 18).data;
-                    let sum = 0; for (let i = 0; i < d.length; i += 16) sum += d[i] + d[i+1] + d[i+2];
-                    black = sum / (d.length / 16) < 24;
-                    let dark=0;for(let i=0;i<d.length;i+=16){if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++;}
-                    if(dark/(d.length/16)>0.55) black=true; // site logo on black = placeholder, not a video thumb
-                    let white=0,total=0; for(let i=0;i<d.length;i+=16){total++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
-                    if(total&&white/total>0.82) black=true; // Chaturbate logo on white = placeholder
-                  } catch (e) {}
-                  if (!black && img.naturalWidth >= 120 && img.naturalHeight >= 60) {
-                    if (img.naturalWidth < 640) img.classList.add('rt-single');
-                    box.textContent = ''; box.appendChild(img); resolve(true);
-                  } else resolve(false);
+            // Representative single tile: score all 16 sheet tiles and show
+            // the best one (person present, detailed, mid-bright), rejecting
+            // blank-gradient / black / empty-room / too-close tiles. A sheet
+            // whose every tile fails falls through to the next candidate
+            // (next most-viewed, then profile); the best rejected sheet is
+            // kept only as a last resort so cards never regress to no-thumb.
+            const analyzeCardImg=(img)=>{
+              try{
+                const W=160,H=90,c=document.createElement('canvas');c.width=W;c.height=H;
+                const ctx=c.getContext('2d');ctx.drawImage(img,0,0,W,H);
+                const d=ctx.getImageData(0,0,W,H).data;
+                const stats=(x0,y0,x1,y1)=>{
+                  let n=0,sum=0,sum2=0,detail=0,dn=0,dark=0,white=0,skin=0;
+                  for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+                    const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2],lum=(r+g+b)/3;
+                    n++;sum+=lum;sum2+=lum*lum;
+                    if(lum<25)dark++; if(r>240&&g>240&&b>240)white++;
+                    if(r>95&&g>40&&b>20&&r>g&&r>b&&r-b>15&&r-b<120)skin++;
+                    if(x+2<x1){const j=(y*W+x+2)*4;detail+=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);dn++;}
+                  }
+                  const avg=sum/n,sd=Math.sqrt(Math.max(0,sum2/n-avg*avg));
+                  return {avg,sd,detail:dn?detail/dn:0,dark:dark/n,white:white/n,skin:skin/n};
                 };
-                img.onerror = () => { clearTimeout(to); resolve(false); };
-                img.src = src;
-              });
-              if (loaded) break;
+                const scoreTile=(t,col,row)=>{
+                  if(t.avg<28||t.avg>225||t.dark>0.55||t.white>0.5||t.detail<6||t.skin>0.55)return -1;
+                  let sc=t.detail*2+t.sd-Math.abs(t.avg-115)*0.15-t.dark*40-t.white*40-t.skin*35;
+                  if(t.skin>=0.08&&t.skin<=0.4)sc+=15; else if(t.skin<0.02)sc-=12; // empty room
+                  if(col>0&&col<3&&row>0&&row<3)sc+=8; else if((col===0||col===3)&&(row===0||row===3))sc-=6;
+                  return sc;
+                };
+                if(img.naturalWidth<640||img.naturalHeight/img.naturalWidth>0.85){
+                  const t=stats(0,0,W,H),sc=scoreTile(t,1,1);
+                  return {single:true,score:sc,quality:sc>10};
+                }
+                let best=null;
+                for(let row=0;row<4;row++)for(let col=0;col<4;col++){
+                  const x0=col*40,y0=row*22,x1=x0+40,y1=row===3?H:y0+22;
+                  const t=stats(x0,y0,x1,y1);
+                  let sc=scoreTile(t,col,row);
+                  if(sc>=0){ // portrait content with black side bars inside tile
+                    const side=(stats(x0,y0,x0+6,y1).dark+stats(x1-6,y0,x1,y1).dark)/2;
+                    if(side>0.7)sc-=30;
+                  }
+                  if(!best||sc>best.score)best={col,row,score:sc};
+                }
+                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>10};
+              }catch(e){return null;} // tainted canvas: caller uses centre tile
+            };
+            const loadCardImg=(src,cors)=>new Promise((resolve)=>{
+              const img=document.createElement('img');
+              img.alt=displayName(name);
+              img.referrerPolicy='strict-origin-when-cross-origin';
+              if(cors)img.crossOrigin='anonymous';
+              const to=setTimeout(()=>resolve(null),cors?7000:10000);
+              img.onload=()=>{clearTimeout(to);resolve(img.naturalWidth>=120&&img.naturalHeight>=60?img:null);};
+              img.onerror=()=>{clearTimeout(to);resolve(null);};
+              img.src=src;
+            });
+            let loaded=false,fallback=null;
+            for(const src of candidates){
+              let img=await loadCardImg(src,true);
+              let pick=img?analyzeCardImg(img):null;
+              if(!img){img=await loadCardImg(src,false);pick=img?analyzeCardImg(img):null;}
+              if(!img)continue;
+              if(!pick)pick=img.naturalWidth<640?{single:true,score:0,quality:true}:{single:false,col:1,row:1,score:0,quality:true};
+              const show=()=>{
+                if(pick.single){img.classList.add('rt-single');img.style.objectPosition='center 30%';}
+                else{img.style.left=(-pick.col*100)+'%';img.style.top=(-pick.row*100)+'%';}
+                box.textContent='';box.appendChild(img);
+              };
+              if(pick.quality){show();loaded=true;break;}
+              if(!fallback||pick.score>fallback.score)fallback={score:pick.score,show};
             }
+            if(!loaded&&fallback){fallback.show();loaded=true;}
             if (!loaded) throw new Error('all thumb candidates failed');
             card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++;
           } catch (e) {
