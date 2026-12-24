@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.56
+// @version      4.9.57
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.56';
+  const RT_VERSION='4.9.57';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -145,33 +145,49 @@
         const picks=[...new Set([0,Math.floor(segs.length/4),Math.floor(segs.length/2),Math.floor(3*segs.length/4),segs.length-1])].map(i=>segs[i]);
         let bytes=0,secs=0,ok=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;ok++;}}
         return ok>=3&&secs?Math.round(bytes/secs*total):0;};
-      const fromPlaylist=async u=>{const txt=await get(u);if(!txt.includes('#EXTM3U'))return 0;const lines=txt.split(/\r?\n/);
-        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i);const bw=avg?+avg[1]:(peak?+peak[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(bw&&uri&&(!best||bw>best.bw))best={bw,avg:!!avg,uri:new URL(uri,u).href};}
+      const fromPlaylist=async u=>{const txt=await get(u);if(!txt.includes('#EXTM3U'))return null;const lines=txt.split(/\r?\n/);
+        // Master playlist: rank variants the way the engine/app estimator
+        // do (highest bandwidth), but rank on PEAK when present so an
+        // AVERAGE-BANDWIDTH variant is not compared unfairly against a
+        // peak-only one. Estimate still uses average or segment sampling.
+        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i),res=lines[i].match(/RESOLUTION=(\d+)x(\d+)/i);const rank=peak?+peak[1]:(avg?+avg[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(rank&&uri&&(!best||rank>best.rank))best={rank,avg:avg?+avg[1]:0,label:res?res[2]+'p':'',uri:new URL(uri,u).href};}
         if(best){const media=await get(best.uri);const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
-          if(best.avg&&dur)return Math.round(best.bw*dur/8);
-          // Peak BANDWIDTH alone overstates ~3x; sample real segments.
-          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return sampled;
-          return 0;} // peak BANDWIDTH alone overstates ~3x: no size beats a wrong size
+          if(best.avg&&dur)return{bytes:Math.round(best.avg*dur/8),master:true,label:best.label};
+          // Peak BANDWIDTH alone overstates ~3x; sample real segments
+          // of the SAME highest variant the engine downloads.
+          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return{bytes:sampled,master:true,label:best.label};
+          return null;} // peak BANDWIDTH alone overstates ~3x: no size beats a wrong size
         const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
-        return sampleSegs(lines,u,total>0?total:durSec);};
+        const sampled=await sampleSegs(lines,u,total>0?total:durSec);
+        return sampled?{bytes:sampled,master:false,label:''}:null;};
       try{
         // Playlist (average/sampled) first: the menu scan reads the whole
         // page and can match another video's quality size, and which
         // quality it prints is unknown. Menu is fallback only.
-        // The playlist is fetched only once the player wakes (thumb
-        // capture nudges it), so a single look at panel-open found
-        // nothing. Rediscover while the panel is open.
-        const tried=new Map();
+        // The player usually exposes a DIRECT low-quality variant first
+        // (anabooty 2026-12-24: panel 237.3MB vs engine ~6x that); taking
+        // the first successful playlist froze that low estimate. Evaluate
+        // every discovered playlist, prefer a MASTER (highest variant =
+        // engine quality), and only fall back to a direct variant after
+        // waiting for a master to appear.
+        const tried=new Map();let bestDirect=null;
         for(let attempt=0;attempt<14;attempt++){
+          let bestMaster=null;
           for(const u of discover().slice(-8).reverse()){
             if((tried.get(u)||0)>=3)continue;tried.set(u,(tried.get(u)||0)+1);
-            const b=await fromPlaylist(u);if(b)return b;
+            const r=await fromPlaylist(u);if(!r||!r.bytes)continue;
+            if(r.master){if(!bestMaster||r.bytes>bestMaster.bytes)bestMaster=r;}
+            else if(!bestDirect||r.bytes>bestDirect.bytes)bestDirect=r;
           }
-          const m2=menuSize();if(m2)return m2;
+          if(bestMaster)return bestMaster;
+          if(bestDirect&&attempt>=5)return bestDirect;
+          if(attempt>=5){const m2=menuSize();if(m2&&!bestDirect)return{bytes:m2,master:false,label:''};}
           await new Promise(r=>setTimeout(r,700));
         }
+        if(bestDirect)return bestDirect;
+        const m2=menuSize();if(m2)return{bytes:m2,master:false,label:''};
       }catch(e){}
-      return 0;};
+      return null;};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
@@ -198,7 +214,7 @@
       wrap.appendChild(card);document.body.appendChild(wrap);
       card.querySelector('#rp-title').textContent=exactTitle();
       const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
-      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(b=>{window.__rpSizeBytes=b||0;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b);return b;});
+      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(r=>{const b=r&&r.bytes?r.bytes:0;window.__rpSizeBytes=b;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b)+(r.label?'  ·  '+r.label:'');return b;});
       // One real frame of this video, never the storyboard grid. The player
       // often has no decoded frame at click time (poster only), so keep
       // retrying on media events + polling, and nudge loading (muted,
