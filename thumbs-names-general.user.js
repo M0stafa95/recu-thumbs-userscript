@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.85
+// @version      4.9.86
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.85';
+  const RT_VERSION='4.9.86';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1332,8 +1332,9 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const canvasBlob=(c,type)=>new Promise(res=>{try{c.toBlob(b=>res(b),type||'image/jpeg',0.92);}catch(e){res(null);}});
     const withTimeout=(pr,ms,fallback)=>Promise.race([Promise.resolve(pr).catch(()=>fallback),new Promise(res=>setTimeout(()=>res(fallback),ms))]);
     const gmBlob=url=>new Promise(res=>{
-      const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr); // loader xhr: direct GM undefined in page-context eval
+      const req=(window.__rtGM&&window.__rtGM.xhr)||(typeof GM_xmlhttpRequest==='function'?GM_xmlhttpRequest:null); // loader xhr: direct GM undefined in page-context eval
       if(!req)return res(null);
+      setTimeout(()=>res(null),6500); // page-realm GM callbacks can fail silently: never hang capture
       try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*',Referer:location.href},onload:r=>{try{if(!r||(r.status&&r.status!==200))return res(null);const x=r.response;if(x&&x.size>500)return res(x);if(x&&x.byteLength>500)return res(new Blob([x]));if(typeof x==='string'&&x.length>500){const b=new Uint8Array(x.length);for(let i=0;i<x.length;i++)b[i]=x.charCodeAt(i)&255;return res(new Blob([b]));}res(null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
     });
     const fetchBlob=async url=>{
@@ -1341,7 +1342,11 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       // Locked-poster image host often blocks/hangs one path (page fetch
       // CORS/referer vs GM): race both, first real image wins.
       const viaFetch=(async()=>{try{const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),6000);const r=await fetch(url,{credentials:'include',signal:ctl.signal});clearTimeout(tm);if(r.ok){const b=await r.blob();if(b.size>500)return b;}}catch(e){}return null;})();
-      return await new Promise(res=>{let left=2,done=false;const fin=b=>{if(done)return;if(b&&b.size>500){done=true;res(b);}else if(--left===0)res(null);};viaFetch.then(fin);gmBlob(url).then(fin);});
+      // CORS image element: poster host may allow anonymous CORS even when
+      // fetch/GM bridge fail; readable canvas then crops exactly. Cache-bust
+      // retry avoids a cached non-CORS response poisoning the CORS load.
+      const viaImg=async()=>{for(const u of [url,url+(url.includes('?')?'&':'?')+'rtcors=1']){const b=await new Promise(res=>{const img=new Image();const tm=setTimeout(()=>res(null),6000);img.crossOrigin='anonymous';img.referrerPolicy='no-referrer';img.onload=async()=>{clearTimeout(tm);try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;if(!c.width||!c.height)return res(null);c.getContext('2d').drawImage(img,0,0);const bl=await canvasBlob(c);res(bl&&bl.size>500?bl:null);}catch(e){res(null);}};img.onerror=()=>{clearTimeout(tm);res(null);};img.src=u;});if(b)return b;}return null;};
+      return await new Promise(res=>{let left=3,done=false;const fin=b=>{if(done)return;if(b&&b.size>500){done=true;res(b);}else if(--left===0)res(null);};viaFetch.then(fin);gmBlob(url).then(fin);viaImg().then(fin);setTimeout(()=>{if(!done){done=true;res(null);}},7000);});
     };
     const bitmapOf=async blob=>{if(!blob)return null;try{return await withTimeout(createImageBitmap(blob),5000,null);}catch(e){
       return new Promise(res=>{const img=new Image();const u=URL.createObjectURL(blob);img.onload=()=>res(img);img.onerror=()=>res(null);img.src=u;});
