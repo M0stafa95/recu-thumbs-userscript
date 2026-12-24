@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.38
+// @version      4.9.39
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.38';
+  const RT_VERSION='4.9.39';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -2064,6 +2064,89 @@
         const w=e.parentElement;
         if(w&&!unsafe(w)&&norm(w).length<=40&&!w.querySelector('a[href*="/video/"]'))hide(w);
       });
+      // Remnant sweep: live v4.9.38 hid headings/See all/comments but
+      // card rows stayed as bare texts with large black gaps and two
+      // carousel arrows. The card link/wrapper was hidden while its
+      // title/meta siblings and the fixed-height carousel containers
+      // stayed, and the arrows are icon (svg) buttons the text/class
+      // pass above could not prove. Spatially-below-the-player is the
+      // guard here: player overlay controls sit above the player's
+      // bottom edge, so they are never touched, and title/actions,
+      // footer and script UI stay protected by unsafe/own/title-zone.
+      if(anchor){
+        const aRect=anchor.getBoundingClientRect();
+        const below=e=>{const r=e.getBoundingClientRect();
+          return r.height>0&&r.top>=aRect.bottom-8
+            &&getComputedStyle(e).position!=='fixed';};
+        const shownCache=new Map();
+        const shown=e=>{
+          if(shownCache.has(e))return shownCache.get(e);
+          let ok=true;
+          for(let p=e;p&&p!==document.body;p=p.parentElement){
+            const s=getComputedStyle(p);
+            if(s.display==='none'||s.visibility==='hidden'){ok=false;break;}
+          }
+          shownCache.set(e,ok);return ok;
+        };
+        const safe=e=>afterPlayer(e)&&!e.closest('header,footer,nav,'+own)&&!unsafe(e);
+        // Carousel arrows below the player (icon buttons included).
+        document.querySelectorAll('a,button,div,span,[role="button"]').forEach(e=>{
+          if(!below(e)||!safe(e)||!shown(e))return;
+          const r=e.getBoundingClientRect();
+          if(r.width>80||r.height>80)return;
+          if(e.querySelector('a[href*="/video/"],textarea'))return;
+          const hint=String(e.className&&e.className.baseVal!==undefined
+            ?e.className.baseVal:(e.className||''))
+            +' '+(e.getAttribute&&e.getAttribute('aria-label')||'');
+          const t=norm(e);
+          const isArrow=/arrow|chevron|carousel|swiper|slick/i.test(hint)
+            ||((r.width<=64&&r.height<=64)&&/\b(prev|previous|next)\b/i.test(hint))
+            ||(t.length<=3&&/^[\u2039\u203a\u00ab\u00bb\u2190\u2192<>]+$/.test(t));
+          if(isArrow)hide(e);
+        });
+        // Bare card texts (title/meta siblings of a hidden card link,
+        // or duration/views/age meta lines) below the player. The
+        // title/actions zone (h1 or site actions nearby, no card
+        // links) is never touched.
+        const metaRe=/\b\d{1,2}:\d{2}(?::\d{2})?\b|\bviews?\b|\bago\b|bookmarks?/i;
+        document.querySelectorAll('div,span,p,li,a').forEach(e=>{
+          if(e.children.length>4||e.matches('a[href*="/video/"]'))return;
+          if(!below(e)||!safe(e)||!shown(e))return;
+          const t=norm(e);
+          if(!t||t.length>200)return;
+          if(/^(favorite|bookmark|share|report|add to playlist|download)$/i.test(t))return;
+          let nearHiddenCard=false,titleZone=false;
+          for(let p=e.parentElement,i=0;p&&i<6;i++,p=p.parentElement){
+            const vids=[...p.querySelectorAll('a[href*="/video/"]')];
+            if(vids.some(x=>!shown(x)))nearHiddenCard=true;
+            if(!vids.length&&(p.querySelector('h1')||hasActions(p)))titleZone=true;
+          }
+          if(titleZone&&!nearHiddenCard)return;
+          if(nearHiddenCard||(t.length<=80&&metaRe.test(t)))hide(e);
+        });
+        // Collapse the empty black gaps: containers below the player
+        // with height but no visible media/link/button/field and no
+        // visible text (their cards/texts/arrows are hidden above).
+        // Repeated so parents left empty collapse too. Containers
+        // holding the title/actions/footer/script UI are unsafe and
+        // skipped; their inner gaps still collapse on their own.
+        const meaningful=e=>[...e.querySelectorAll('img,video,iframe,a,button,textarea,input,select')]
+          .some(x=>shown(x)&&x.getBoundingClientRect().width>0
+            &&x.getBoundingClientRect().height>0);
+        const visibleText=e=>[...e.childNodes]
+            .some(n=>n.nodeType===3&&n.textContent.trim())
+          ||[...e.querySelectorAll('div,span,p,li,a,button,h1,h2,h3,h4,h5')]
+            .some(x=>x.children.length===0&&shown(x)&&norm(x));
+        for(let pass=0;pass<3;pass++){
+          const gaps=[...document.querySelectorAll('div,section,ul,li,span')]
+            .filter(e=>below(e)&&safe(e)&&shown(e)
+              &&e.getBoundingClientRect().height>=24
+              &&!meaningful(e)&&!visibleText(e));
+          if(!gaps.length)break;
+          gaps.forEach(hide);
+          shownCache.clear();
+        }
+      }
     };
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
