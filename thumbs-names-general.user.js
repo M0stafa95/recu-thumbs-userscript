@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.79
+// @version      4.9.80
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.79';
+  const RT_VERSION='4.9.80';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1356,11 +1356,23 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       if(x2-x1<8||y2-y1<8)return null;
       const kx=bw/cw,ky=bh/ch;
       const sw=(x2-x1)*kx,sh=(y2-y1)*ky;
-      // Upscale small face crops so the search site does not hang/reject them.
-      const scale=Math.min(4,Math.max(1,480/Math.max(sw,sh)));
+      // Exact selected region: selection and element rects are CSS pixels
+      // (devicePixelRatio cancels), source coords use intrinsic bw/bh via
+      // kx/ky. Output keeps the SELECTION aspect, never sw/sh: object-fit
+      // fill / storyboard sheets have kx!=ky and produced a wide black
+      // strip (no face) instead of the green box the user drew.
+      const selW=x2-x1,selH=y2-y1;
+      const scale=Math.min(4,1600/Math.max(selW,selH),Math.max(1,480/Math.max(selW,selH)));
       const c=document.createElement('canvas');
-      c.width=Math.max(64,Math.min(1600,Math.round(sw*scale)));c.height=Math.max(64,Math.min(1600,Math.round(sh*scale)));
-      try{const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bmp,(x1-cx)*kx,(y1-cy)*ky,sw,sh,0,0,c.width,c.height);}catch(e){return null;}
+      c.width=Math.max(64,Math.round(selW*scale));c.height=Math.max(64,Math.round(selH*scale));
+      try{const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bmp,(x1-cx)*kx,(y1-cy)*ky,sw,sh,0,0,c.width,c.height);
+        // Reject black/solid before upload: paused/undecoded video frames
+        // are black; returning null makes capture retry thumbnail/poster.
+        const d=ctx.getImageData(0,0,c.width,c.height).data;let sum=0,sum2=0,bright=0,n=0;
+        for(let i=0;i<d.length;i+=16){const lum=(d[i]+d[i+1]+d[i+2])/3;sum+=lum;sum2+=lum*lum;if(lum>24)bright++;n++;}
+        const mean=sum/n,variance=sum2/n-mean*mean;
+        if(mean<8||bright/n<0.02||variance<12)return null;
+      }catch(e){return null;}
       const b=await canvasBlob(c);
       return b&&b.size>300?b:null;
     }
