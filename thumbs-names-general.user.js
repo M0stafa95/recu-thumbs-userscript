@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.62
+// @version      4.9.64
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.62';
+  const RT_VERSION='4.9.64';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -118,108 +118,6 @@
     const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
     const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');return d.slice(0,2)+':'+d.slice(2,4)+':'+d.slice(4,6);};const normalizeTime=v=>{const m=String(v||'').match(/^(\d{2}):(\d{2}):(\d{2})$/);if(!m)return v;let t=Math.min(359999,(+m[1])*3600+(+m[2])*60+(+m[3]));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};
-    const sizeBytes=async durSec=>{
-      const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
-      const gmGet=u=>new Promise(res=>{if(!gm)return res('');try{gm({method:'GET',url:u,timeout:8000,headers:{Referer:location.href},onload:r=>res(r&&r.status<400?String(r.responseText||''):''),onerror:()=>res(''),ontimeout:()=>res('')});}catch(e){res('');}});
-      // GM first: plain fetch to the CDN playlist is CORS/protection
-      // blocked and a resolved-but-not-ok fetch used to return ''
-      // with no GM retry, so no size ever appeared (2026-12-24).
-      const get=async u=>{const viaGm=await gmGet(u);if(viaGm)return viaGm;try{const r=await fetch(u,{credentials:'include'});return r.ok?await r.text():'';}catch(e){return '';}};
-      const head=u=>new Promise(res=>{const done=n=>res(n||0);if(gm){try{gm({method:'HEAD',url:u,timeout:8000,headers:{Referer:location.href},onload:r=>{const m=String(r&&r.responseHeaders||'').match(/content-length:\s*(\d+)/i);done(m?+m[1]:0);},onerror:()=>done(0),ontimeout:()=>done(0)});return;}catch(e){}}fetch(u,{method:'HEAD',credentials:'include'}).then(r=>done(+r.headers.get('content-length')||0)).catch(()=>done(0));});
-      const unesc=t=>String(t||'').replace(/\\u002[fF]/g,'/').replace(/\\\//g,'/').replace(/&amp;/g,'&').replace(/\\u0026/g,'&');
-      // The site's own download menu prints exact sizes per quality
-      // ("Download 720p (8.6 GB)"); that beats any playlist maths.
-      const menuSize=()=>{let best=0;const scan=t=>{for(const m of String(t||'').matchAll(/(?:1080p|720p|480p|360p|full\s*hd|hd|sd)[^0-9]{0,24}([\d]+(?:[.,]\d+)?)\s*(GB|MB)/gi)){const n=parseFloat(m[1].replace(',','.'))*(/gb/i.test(m[2])?1000000000:1000000);if(n>best)best=n;}};try{scan(document.body?document.body.innerText:'');scan(unesc(document.documentElement.innerHTML));}catch(e){}return Math.round(best);};
-      // Signed playlist URLs carry their token in the query; a variant
-      // or segment line inside a master/media playlist usually does
-      // not repeat it, so a plain resolve fetches an unsigned URL and
-      // the CDN answers 403 -- the master then looks unusable and the
-      // panel fell back to the direct low variant (237.3MB live).
-      const withToken=(uri,base)=>{try{const u=new URL(uri,base),b=new URL(base);if(!u.search&&b.search)u.search=b.search;return u.href;}catch(e){return uri;}};
-      const diag={candidates:0,trusted:0,masterSeen:0,fetchEmpty:0,notM3u8:0,variantFetchEmpty:0,sampleFailed:0};
-      const discover=()=>{const trusted=new Set(),htmlFound=new Set();
-        const addT=u=>{if(u&&String(u).includes('.m3u8'))trusted.add(String(u));};
-        const addH=u=>{if(u&&String(u).includes('.m3u8')&&!trusted.has(String(u)))htmlFound.add(String(u));};
-        try{performance.getEntriesByType('resource').forEach(e=>addT(e.name));}catch(e){}
-        document.querySelectorAll('video,source').forEach(v=>{addT(v.currentSrc||v.src);});
-        document.querySelectorAll('iframe').forEach(f=>{try{const w=f.contentWindow;if(w){w.performance.getEntriesByType('resource').forEach(e=>addT(e.name));w.document.querySelectorAll('video,source').forEach(v=>addT(v.currentSrc||v.src));addT(unesc(w.document.documentElement.innerHTML).match(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/i)?.[0]);}}catch(e){}});
-        const html=unesc(document.documentElement.innerHTML);
-        for(const m of html.matchAll(/https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi))addH(m[0]);
-        for(const m of html.matchAll(/["']([^"'\s<>]+\.m3u8[^"'\s<>]*)["']/gi)){try{addH(new URL(m[1],location.href).href);}catch(e){}}
-        // Trusted (actually loaded by the player) first: the old
-        // slice(-8) over one merged set let related-video playlists
-        // scraped from page HTML push the real master out of the
-        // evaluated window entirely.
-        diag.trusted=trusted.size;diag.candidates=trusted.size+htmlFound.size;
-        return [...trusted,...htmlFound];};
-      const sampleSegs=async(lines,base,total)=>{const segs=[];let d=0;for(let i=0;i<lines.length;i++){const m=lines[i].match(/#EXTINF:([0-9.]+)/);if(m){d=+m[1];const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(uri)segs.push({uri:withToken(uri,base),dur:d});}}
-        if(!segs.length||total<=0)return 0;
-        // Spread samples (start/middle/end): first segments alone
-        // overstate a low-bitrate file (intro runs hotter).
-        const picks=[...new Set([0,Math.floor(segs.length/4),Math.floor(segs.length/2),Math.floor(3*segs.length/4),segs.length-1])].map(i=>segs[i]);
-        let bytes=0,secs=0,ok=0;for(const seg of picks){const n=await head(seg.uri);if(n){bytes+=n;secs+=seg.dur;ok++;}}
-        return ok>=3&&secs?Math.round(bytes/secs*total):0;};
-      const fromPlaylist=async u=>{const txt=await get(u);if(!txt){diag.fetchEmpty++;return null;}if(!txt.includes('#EXTM3U')){diag.notM3u8++;return null;}const lines=txt.split(/\r?\n/);
-        // Master playlist: rank variants the way the engine/app estimator
-        // do (highest bandwidth), but rank on PEAK when present so an
-        // AVERAGE-BANDWIDTH variant is not compared unfairly against a
-        // peak-only one. Estimate still uses average or segment sampling.
-        let best=null;for(let i=0;i<lines.length;i++){if(!lines[i].includes('#EXT-X-STREAM-INF'))continue;const avg=lines[i].match(/AVERAGE-BANDWIDTH=(\d+)/i),peak=lines[i].match(/(?<![\w-])BANDWIDTH=(\d+)/i),res=lines[i].match(/RESOLUTION=(\d+)x(\d+)/i);const rank=peak?+peak[1]:(avg?+avg[1]:0);const uri=(lines.slice(i+1).find(x=>x.trim()&&!x.trim().startsWith('#'))||'').trim();if(rank&&uri&&(!best||rank>best.rank))best={rank,avg:avg?+avg[1]:0,label:res?res[2]+'p':'',uri:withToken(uri,u)};}
-        if(best){diag.masterSeen++;const media=await get(best.uri);if(!media)diag.variantFetchEmpty++;const ext=[...media.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);const dur=ext>0?ext:durSec;
-          if(best.avg&&dur)return{bytes:Math.round(best.avg*dur/8),master:true,source:'master',label:best.label,bw:best.avg};
-          // Peak BANDWIDTH alone overstates ~3x; sample real segments
-          // of the SAME highest variant the engine downloads.
-          const sampled=await sampleSegs(media.split(/\r?\n/),best.uri,dur);if(sampled)return{bytes:sampled,master:true,source:'master-sampled',label:best.label,bw:best.rank};diag.sampleFailed++;
-          return null;} // peak BANDWIDTH alone overstates ~3x: no size beats a wrong size
-        const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
-        const sampled=await sampleSegs(lines,u,total>0?total:durSec);
-        if(!sampled)diag.sampleFailed++;return sampled?{bytes:sampled,master:false,source:'direct',label:'',bw:0}:null;};
-      // App local estimate service: playlist discovery can fail
-      // entirely in-browser (protection/CORS), leaving only the
-      // menu's low-quality size. The app resolves the playlist the
-      // exact engine way and returns numbers only. Asked in
-      // parallel; preferred over direct-low/menu, never over a
-      // master the panel found itself. Timeout keeps the menu.
-      const appEstimate=()=>new Promise(res=>{if(!gm)return res({fail:'unreachable'});try{gm({method:'GET',url:'http://127.0.0.1:50708/estimate?url='+encodeURIComponent(location.href),headers:{'X-RecuDown-Panel':'1'},timeout:45000,onload:r=>{try{const j=JSON.parse(r.responseText||'null');if(j&&j.ok&&j.bytes)return res({bytes:+j.bytes,master:true,source:'app',label:'',bw:+j.bandwidth||0});const why=j&&['unreachable','timeout','no-session','resolve-failed','invalid-url'].includes(j.reason)?j.reason:'resolve-failed';res({fail:why});}catch(e){res({fail:'resolve-failed'});}},onerror:()=>res({fail:'unreachable'}),ontimeout:()=>res({fail:'timeout'})});}catch(e){res({fail:'unreachable'});}});
-      const finish=r=>{try{console.info('[RecuDown size]',r?r.source:'none',r&&r.label||'',r&&r.bw?Math.round(r.bw/10000)/100+'Mbps':'',r?r.bytes:0,JSON.stringify(diag));}catch(e){}return r;};
-      try{
-        // Playlist (average/sampled) first: the menu scan reads the whole
-        // page and can match another video's quality size, and which
-        // quality it prints is unknown. Menu is fallback only.
-        // The player usually exposes a DIRECT low-quality variant first
-        // (anabooty 2026-12-24: panel 237.3MB vs engine ~6x that); taking
-        // the first successful playlist froze that low estimate. Evaluate
-        // every discovered playlist, prefer a MASTER (highest variant =
-        // engine quality), and only fall back to a direct variant after
-        // waiting for a master to appear.
-        const tried=new Map();let bestDirect=null;
-        const appPromise=appEstimate();
-        for(let attempt=0;attempt<14;attempt++){
-          let bestMaster=null;
-          for(const u of discover().slice(0,16)){
-            if((tried.get(u)||0)>=3)continue;tried.set(u,(tried.get(u)||0)+1);
-            const r=await fromPlaylist(u);if(!r||!r.bytes)continue;
-            if(r.master){if(!bestMaster||r.bytes>bestMaster.bytes)bestMaster=r;}
-            else if(!bestDirect||r.bytes>bestDirect.bytes)bestDirect=r;
-          }
-          if(bestMaster)return finish(bestMaster);
-          if(attempt>=11){
-            const fromApp=await appPromise;
-            if(fromApp&&fromApp.bytes)return finish(fromApp);
-            const appFail=fromApp&&fromApp.fail?' · app:'+fromApp.fail:'';
-            if(bestDirect)return finish({...bestDirect,source:bestDirect.source+appFail});
-            const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu'+appFail,label:'',bw:0});
-          }
-          await new Promise(r=>setTimeout(r,700));
-        }
-        const fromApp=await appPromise;
-        if(fromApp&&fromApp.bytes)return finish(fromApp);
-        const appFail=fromApp&&fromApp.fail?' · app:'+fromApp.fail:'';
-        if(bestDirect)return finish({...bestDirect,source:bestDirect.source+appFail});
-        const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu'+appFail,label:'',bw:0});
-      }catch(e){}
-      return finish(null);};
-    const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
     function openPanel(){
       document.getElementById('recu-panel')?.remove();
       const v=videoEl();const durSec=v&&Number.isFinite(v.duration)&&v.duration>0?v.duration:(parseTime(duration())||0);
@@ -236,7 +134,7 @@
       const card=document.createElement('div');
       card.style.cssText='width:min(440px,42vw);height:100%;overflow:auto;background:#0B0E14;color:#E6EDF7;padding:22px;box-sizing:border-box;box-shadow:-18px 0 50px rgba(0,0,0,.5);pointer-events:auto';
       card.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:19px;font-weight:700">Add download</div><button id="rp-x" style="background:none;border:0;color:#8FA3BF;font-size:20px;cursor:pointer">✕</button></div>'
-      +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration, size and thumbnail are detected automatically.</div>'
+      +'<div style="color:#8FA3BF;font-size:13px;margin:6px 0 16px">Title, duration and thumbnail are detected automatically. Size appears in the app card · الحجم يظهر في كارت البرنامج.</div>'
       +'<div style="display:flex;gap:14px;background:#121826;border:1px solid #1E2534;border-radius:12px;padding:14px;align-items:center"><div id="rp-thumb" style="width:128px;height:72px;border-radius:8px;background:linear-gradient(135deg,#334155,#1E293B);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;overflow:hidden">▶</div><div style="min-width:0"><div id="rp-title" style="font-weight:600;line-height:1.35"></div><div id="rp-meta" style="color:#8FA3BF;font-size:13px;margin-top:6px"></div><div style="color:#4ADE80;font-size:12px;margin-top:4px">✓ Detected · v'+RT_VERSION+'</div></div></div>'
       +'<div id="rp-modes" style="display:flex;background:#121826;border:1px solid #1E2534;border-radius:10px;padding:4px;margin-top:16px"></div>'
       +'<div id="rp-body" style="margin-top:14px"></div>'
@@ -244,8 +142,7 @@
       +'<button id="rp-send" style="width:100%;background:#2563EB;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:15px;cursor:pointer;margin-top:6px">Add to Queue</button>';
       wrap.appendChild(card);document.body.appendChild(wrap);
       card.querySelector('#rp-title').textContent=exactTitle();
-      const meta=card.querySelector('#rp-meta');meta.textContent=fmt(durSec);
-      window.__rpSizeBytes=0;window.__rpSizePromise=sizeBytes(durSec).then(r=>{const b=r&&r.bytes?r.bytes:0;window.__rpSizeBytes=b;if(b)meta.textContent=fmt(durSec)+'  ·  ≈ '+fmtSize(b)+(r.label?'  ·  '+r.label:'')+(r.bw?'  ·  '+(Math.round(r.bw/10000)/100)+' Mbps':'')+(r.source?'  ·  '+r.source:'');return b;});
+      const meta=card.querySelector('#rp-meta');meta.textContent=(fmt(durSec)?fmt(durSec)+'  ·  ':'')+'Size in app card · الحجم في كارت البرنامج';
       // One real frame of this video, never the storyboard grid. The player
       // often has no decoded frame at click time (poster only), so keep
       // retrying on media events + polling, and nudge loading (muted,
@@ -382,13 +279,13 @@
             const fmtT=v=>[Math.floor(v/3600),Math.floor(v%3600/60),v%60].map(x=>String(x).padStart(2,'0')).join(':');parts.push(fmtT(s)+'-'+fmtT(e));}
           spec=mode+':'+parts.join(',');}
         sendBtn.disabled=true;err.textContent='';
-        try{if(!window.__rpSizeBytes&&window.__rpSizePromise)await Promise.race([window.__rpSizePromise,new Promise(r=>setTimeout(r,8000))]);}catch(e){}try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
+        try{if(!window.__rpThumbUrl&&window.__rpThumbRegister)await Promise.race([window.__rpThumbRegister(),new Promise(r=>setTimeout(r,3000))]);}catch(e){}
         const dup=await new Promise(res=>{try{const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);if(!req)return res(null);req({method:'GET',url:'http://127.0.0.1:50708/status?url='+encodeURIComponent(location.href)+'&spec='+encodeURIComponent(spec),headers:{'X-RecuDown-Panel':'1'},timeout:1500,onload:r=>{try{res(JSON.parse(r.responseText||'null'));}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}});
         if(dup&&dup.duplicate){err.textContent='Already in queue — not sent again.'+(dup.reason?' ('+dup.reason+')':'');sendBtn.disabled=false;return;}
         const d=fmt(durSec);
         const a=document.createElement('a');
         const thumbUrl=(()=>{const shown=card.querySelector('#rp-thumb img');if(shown&&/^https?:/i.test(shown.src))return shown.src;if(window.__rpThumbUrl)return window.__rpThumbUrl;const vv=videoEl();if(vv&&vv.poster)return vv.poster;const m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');if(m&&m.content)return m.content;const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1];try{const r=performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))&&!/logo/i.test(u));if(r.length)return r[r.length-1];}catch(e){}const im=[...document.querySelectorAll('img')].filter(i=>{const b=i.getBoundingClientRect();return b.width>80&&b.height>45&&!/logo|avatar|icon/i.test(i.src||'');}).sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];return im?(im.currentSrc||im.src||''):'';})();
-        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+(window.__rpSizeBytes?'&size='+window.__rpSizeBytes:'')+'&spec='+encodeURIComponent(spec);
+        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
         close();toast('Sent to RecuDownloader!');
       };
@@ -942,6 +839,55 @@
     if(attempts && attempts.loaded) return 'thumb';
     return 'no-thumb';
   }
+
+  // Step4 batch data: opportunistic embedded JSON (Next/ld+json/inline)
+  // on the index page itself. No site API endpoint is known in code/live
+  // evidence, so this never invents one: if embedded records exist for a
+  // performer, use thumb/type/empty from that one page payload and skip
+  // per-account fetches; missing fields fall back to existing getInfo.
+  function embeddedRecordInfo(rec){
+    if(!rec||typeof rec!=='object')return null;
+    const name=rec.name||rec.username||rec.slug||rec.performer||rec.model||rec.id;
+    if(!name||typeof name!=='string')return null;
+    const thumb=rec.thumb||rec.thumbnail||rec.thumbnailUrl||rec.image||rec.imageUrl||rec.poster||rec.avatar||rec.preview||'';
+    const sex=normalizeSexValue(rec.gender||rec.sex||rec.type||rec.category||rec.performerType||'');
+    let count=null;
+    for(const k of ['recordings','recordingsCount','videos','videosCount','count','total']){
+      if(typeof rec[k]==='number'){count=rec[k];break;}
+      if(Array.isArray(rec[k])){count=rec[k].length;break;}
+    }
+    const empty=rec.empty===true||rec.noRecordings===true||count===0;
+    if(!thumb&&sex==='unknown'&&!empty&&count==null)return null;
+    return {name:String(name),thumb:typeof thumb==='string'?thumb:'',sex,
+      hasRecordings:count!=null?count>0:!!thumb,noRecordings:empty,
+      complete:!!((thumb||empty)&&sex!=='unknown')};
+  }
+  function parseEmbeddedPerformerData(texts,wanted){
+    const want=new Map((wanted||[]).map(n=>[String(n).toLowerCase(),n]));
+    const out={};
+    const visit=(v,depth)=>{
+      if(!v||depth>8)return;
+      if(Array.isArray(v)){v.forEach(x=>visit(x,depth+1));return;}
+      if(typeof v!=='object')return;
+      const info=embeddedRecordInfo(v);
+      if(info&&want.has(info.name.toLowerCase())){
+        const key=want.get(info.name.toLowerCase());
+        const prev=out[key]||{};
+        out[key]={thumb:prev.thumb||info.thumb,sex:prev.sex&&prev.sex!=='unknown'?prev.sex:info.sex,
+          hasRecordings:prev.hasRecordings||info.hasRecordings,
+          noRecordings:prev.noRecordings||info.noRecordings,
+          complete:prev.complete||info.complete};
+      }
+      Object.values(v).forEach(x=>visit(x,depth+1));
+    };
+    for(const t of texts||[]){
+      let txt=String(t||'').trim(); if(!txt)continue;
+      try{visit(JSON.parse(txt),0);continue;}catch(e){}
+      const m=txt.match(/=\s*(\{[\s\S]*\}|\[[\s\S]*\])\s*;?\s*$/);
+      if(m){try{visit(JSON.parse(m[1]),0);}catch(e){}}
+    }
+    return out;
+  }
   // === PURE END ===
 
   // Storage fallback: Firefox private / strict settings can throw on
@@ -1148,6 +1094,30 @@
     return sex;
   }
 
+
+  let embeddedBatch=null;
+  function seedEmbeddedBatch(names){
+    if(embeddedBatch)return embeddedBatch;
+    const texts=[...document.querySelectorAll('script[type="application/json"],script[type="application/ld+json"],script#__NEXT_DATA__')].map(x=>x.textContent||'');
+    // Inline assignment scripts only if they mention a wanted name (cheap).
+    const wanted=new Set(names.map(n=>String(n).toLowerCase()));
+    for(const sc of document.querySelectorAll('script:not([src])')){
+      const t=sc.textContent||'';
+      if(t.length>2000000)continue;
+      const low=t.toLowerCase();
+      if([...wanted].some(n=>low.includes(n))&&(t.includes('{')||t.includes('[')))texts.push(t);
+    }
+    embeddedBatch=parseEmbeddedPerformerData(texts,names);
+    for(const [name,info] of Object.entries(embeddedBatch)){
+      if(!info.complete)continue;
+      cacheObj[name]={sex:info.sex,sexTs:Date.now(),thumb:info.thumb||'',
+        thumbs:info.thumb?[info.thumb]:[],hasRecordings:!!info.hasRecordings,
+        noRecordings:!!info.noRecordings,ts:Date.now(),source:'embedded-batch'};
+    }
+    if(Object.keys(embeddedBatch).length)writeCache(cacheObj);
+    try{console.info('[RecuCards] embedded-batch',Object.keys(embeddedBatch).length,'of',names.length);}catch(e){}
+    return embeddedBatch;
+  }
   function getInfo(name, href, force) {
     const hit = cacheObj[name];
     if (!force && hit && (hit.thumb || hit.noRecordings) && Date.now() - (hit.ts || 0) < CACHE_TTL) {
@@ -1375,6 +1345,7 @@
     if (listBuilt) { listBuilt = false; builtGrid = null; } // pagination replaced DOM/URL
     const links = profileLinkGroup();
     if (!links) return false;
+    try{seedEmbeddedBatch(links.map(l=>l.name));}catch(e){}
     const container = listContainer(links);
     if (!container || !container.parentElement) return false;
     listBuilt = true;
