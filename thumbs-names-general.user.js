@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.59
+// @version      4.9.60
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.59';
+  const RT_VERSION='4.9.60';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -180,7 +180,7 @@
       // exact engine way and returns numbers only. Asked in
       // parallel; preferred over direct-low/menu, never over a
       // master the panel found itself. Timeout keeps the menu.
-      const appEstimate=()=>new Promise(res=>{if(!gm)return res(null);try{gm({method:'GET',url:'http://127.0.0.1:50708/estimate?url='+encodeURIComponent(location.href),headers:{'X-RecuDown-Panel':'1'},timeout:25000,onload:r=>{try{const j=JSON.parse(r.responseText||'null');res(j&&j.ok&&j.bytes?{bytes:+j.bytes,master:true,source:'app',label:'',bw:+j.bandwidth||0}:null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}});
+      const appEstimate=()=>new Promise(res=>{if(!gm)return res({fail:'unreachable'});try{gm({method:'GET',url:'http://127.0.0.1:50708/estimate?url='+encodeURIComponent(location.href),headers:{'X-RecuDown-Panel':'1'},timeout:45000,onload:r=>{try{const j=JSON.parse(r.responseText||'null');if(j&&j.ok&&j.bytes)return res({bytes:+j.bytes,master:true,source:'app',label:'',bw:+j.bandwidth||0});const why=j&&['unreachable','timeout','no-session','resolve-failed','invalid-url'].includes(j.reason)?j.reason:'resolve-failed';res({fail:why});}catch(e){res({fail:'resolve-failed'});}},onerror:()=>res({fail:'unreachable'}),ontimeout:()=>res({fail:'timeout'})});}catch(e){res({fail:'unreachable'});}});
       const finish=r=>{try{console.info('[RecuDown size]',r?r.source:'none',r&&r.label||'',r&&r.bw?Math.round(r.bw/10000)/100+'Mbps':'',r?r.bytes:0,JSON.stringify(diag));}catch(e){}return r;};
       try{
         // Playlist (average/sampled) first: the menu scan reads the whole
@@ -205,16 +205,18 @@
           if(bestMaster)return finish(bestMaster);
           if(attempt>=11){
             const fromApp=await appPromise;
-            if(fromApp)return finish(fromApp);
-            if(bestDirect)return finish(bestDirect);
-            const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});
+            if(fromApp&&fromApp.bytes)return finish(fromApp);
+            const appFail=fromApp&&fromApp.fail?' · app:'+fromApp.fail:'';
+            if(bestDirect)return finish({...bestDirect,source:bestDirect.source+appFail});
+            const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu'+appFail,label:'',bw:0});
           }
           await new Promise(r=>setTimeout(r,700));
         }
         const fromApp=await appPromise;
-        if(fromApp)return finish(fromApp);
-        if(bestDirect)return finish(bestDirect);
-        const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});
+        if(fromApp&&fromApp.bytes)return finish(fromApp);
+        const appFail=fromApp&&fromApp.fail?' · app:'+fromApp.fail:'';
+        if(bestDirect)return finish({...bestDirect,source:bestDirect.source+appFail});
+        const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu'+appFail,label:'',bw:0});
       }catch(e){}
       return finish(null);};
     const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
