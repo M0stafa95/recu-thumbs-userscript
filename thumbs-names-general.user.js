@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.78
+// @version      4.9.79
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.78';
+  const RT_VERSION='4.9.79';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -32,6 +32,547 @@
   document.addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a[download]');if(a&&/^recu-frame-/i.test(a.getAttribute('download')||'')){e.preventDefault();e.stopImmediatePropagation();}},true);
   if (IS_RECU && /^\/performers(\/|$)/.test(location.pathname) && !window.__rtCardsSeparate) { window.__rtCardsSeparate = true; window.__rtCardsClaimedByMain = true; }
 
+
+  // Recutrans inline (merged): select a username on any other site
+  // (including CamGirlFinder) to preview Recutrans search in a popup;
+  // inside that iframe (#rt=name)
+  // isolate the site search box and type the name.
+  {
+    const HOST='recutrans.me', ORIGIN='https://'+HOST;
+    const USERNAME_RE=/^[A-Za-z0-9_.-]{2,45}$/;
+    const cleanUsername=raw=>{const n=String(raw||'').trim().replace(/^@/,'');return USERNAME_RE.test(n)?n:'';};
+    if(IS_RECU){
+      // Old Recutrans inline, verbatim behaviour: inside the iframe
+      // (#rt=name) isolate the site search box, type the name, and let
+      // the site's own suggestions show everything that comes up.
+
+
+      // Collect worker: a CamGirlFinder panel sends names through GM
+      // storage; this tab searches same-origin (passes the shield) and
+      // writes results back for the panel to render in the same page.
+      const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+      const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+      let lastJobId='';
+      const runJob=async job=>{
+        const names=job.names||[];
+        const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+        const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
+          if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+          let d=0;const m=Math.min(x.length,y.length);
+          for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
+          return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
+        const thumbOf=a=>{
+          const roots=[];let rn=a;for(let i=0;i<5&&rn;i++){roots.push(rn);rn=rn.parentElement;}
+          for(const root of roots){
+            for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb],[style*="background"]')){
+              let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+              if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
+                return src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
+            }
+          }
+          return '';
+        };
+        const seen=new Map();let done=0,failed=0,lastErr='';
+        const publish=finished=>gmSet('rt-collect-result',JSON.stringify({
+          id:job.id,done,total:names.length,failed,lastErr,finished:!!finished,
+          rows:[...seen.values()].map(r=>({name:r.name,thumb:r.thumb,aliases:[...r.aliases],
+            videoCount:r.videoCount||0,moreVideos:!!r.moreVideos,counted:!!r.counted}))
+        }));
+        publish(false);
+        if(job.mode==='thumb'){
+          // Fast path for selection card: one likes fetch per name,
+          // first video thumb, no search/count/delays.
+          await Promise.all(names.map(async name=>{
+            try{
+              const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(name)+'/likes',{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+              if(lr.ok){
+                const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+                let thumb='';
+                for(const a of ld.querySelectorAll('a[href*="/video/"]')){thumb=thumbOf(a);if(thumb)break;}
+                if(thumb)seen.set(norm(name),{name,thumb,aliases:new Set([name]),counted:true});
+              }
+            }catch(e){failed++;lastErr=String(e&&e.message||e);}
+            done++;publish(false);
+          }));
+          publish(true);return;
+        }
+        for(const name of names){
+          if(done)await new Promise(r=>setTimeout(r,1200));
+          try{
+            const r=await fetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name),{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+            if(!r.ok)throw new Error('http '+r.status);
+            const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+            const local=new Map();
+            doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+              const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+              let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+              if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!close(n,name)||local.has(norm(n)))return;
+              local.set(norm(n),{name:n,thumb:thumbOf(a)});
+            });
+            for(const x of [...local.values()].slice(0,4)){
+              let rec=seen.get(norm(x.name));
+              if(!rec){rec={name:x.name,thumb:x.thumb,aliases:new Set()};seen.set(norm(x.name),rec);}
+              rec.aliases.add(name);if(x.thumb&&!rec.thumb)rec.thumb=x.thumb;
+              publish(false);
+              if(!rec.counted){
+                try{
+                  await new Promise(res=>setTimeout(res,900));
+                  const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(x.name)+'/likes',{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+                  if(lr.ok){
+                    const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+                    const vids=new Set();
+                    ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+                      const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)vids.add(vm[1]);
+                      if(!rec.thumb)rec.thumb=thumbOf(a);
+                    });
+                    rec.videoCount=vids.size;
+                    rec.moreVideos=vids.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
+                    rec.counted=true;publish(false);
+                  }
+                }catch(e){}
+              }
+            }
+          }catch(e){failed++;lastErr=String(e&&e.message||e);}
+          done++;publish(false);
+        }
+        publish(true);
+      };
+      setInterval(()=>{
+        gmSet('rt-collect-heartbeat',String(Date.now()));
+        try{
+          const job=JSON.parse(gmGet('rt-collect-job')||'null');
+          if(job&&job.id&&job.id!==lastJobId&&Date.now()-job.ts<120000){
+            lastJobId=job.id;runJob(job);
+          }
+        }catch(e){}
+      },1000);
+      const cm=location.hash.match(/^#rtcollect=(.+)/);
+      if(cm){
+        const startCollect=async()=>{
+          let names=[];try{names=decodeURIComponent(cm[1]).split(',').filter(Boolean);}catch(e){}
+          document.title='كل أسمائها وحساباتها v'+RT_VERSION;
+          document.body.innerHTML='';
+          document.body.style.cssText='background:#0d0d0d;color:#eee;font:14px system-ui;margin:0;padding:16px;box-sizing:border-box';
+          const title=document.createElement('h2');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;
+          title.style.cssText='color:#ffb300;margin:0 0 8px';
+          const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');
+          const grid=document.createElement('div');grid.style.marginTop='12px';
+          document.body.append(title,prog,grid);
+          const norm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+          const close=(a,b)=>{const x=norm(a),y=norm(b);if(!x||!y)return false;if(x===y)return true;
+            if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+            let d=0;const m=Math.min(x.length,y.length);
+            for(let i=0;i<m;i++)if(x[i]!==y[i])d++;
+            return 1-(d+Math.abs(x.length-y.length))/Math.max(x.length,y.length)>=0.70;};
+          const thumbOf=a=>{
+            const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+            for(const root of roots){
+              for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
+                let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+                if(!src&&el.getAttribute){const bm=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(bm)src=bm[1];}
+                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src))
+                  return src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;
+              }
+            }
+            return '';
+          };
+          const seen=new Map();let done=0,failed=0,lastErr='';
+          const render=rec=>{
+            let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
+            if(!a){
+              a=document.createElement('a');a.dataset.name=rec.name;a.target='_blank';a.rel='noopener noreferrer';
+              a.href=ORIGIN+'/performer/'+encodeURIComponent(rec.name)+'/likes';
+              a.style.cssText='display:flex;direction:ltr;align-items:center;gap:14px;padding:10px 6px;color:#eee;text-decoration:none;border-bottom:1px solid #222;font-size:16px';
+              a.innerHTML='<div class="rt-wrap" style="position:relative;width:168px;height:105px;flex:0 0 168px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><span class="rt-cap"></span>';
+              grid.appendChild(a);
+            }
+            const im=a.querySelector('img'),cap=a.querySelector('.rt-cap');
+            if(rec.thumb&&im.dataset.src!==rec.thumb){im.dataset.src=rec.thumb;im.src=rec.thumb;}
+            cap.textContent=rec.name+'  ('+[...rec.aliases].join('، ')+')'+(rec.counted?' — '+rec.videoCount+(rec.moreVideos?'+':'')+' فيديو':'');
+          };
+          for(const name of names){
+            if(done)await new Promise(r=>setTimeout(r,500));
+            try{
+              const r=await fetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name),{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+              if(!r.ok)throw new Error('http '+r.status);
+              const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+              const local=new Map();
+              doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+                const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+                let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!close(n,name)||local.has(norm(n)))return;
+                local.set(norm(n),{name:n,thumb:thumbOf(a)});
+              });
+              for(const x of [...local.values()].slice(0,4)){
+                let rec=seen.get(norm(x.name));
+                if(!rec){rec={name:x.name,thumb:x.thumb,aliases:new Set()};seen.set(norm(x.name),rec);}
+                rec.aliases.add(name);if(x.thumb&&!rec.thumb)rec.thumb=x.thumb;
+                render(rec);
+                if(!rec.counted){
+                  try{
+                    await new Promise(res=>setTimeout(res,400));
+                    const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(x.name)+'/likes',{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+                    if(lr.ok){
+                      const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
+                      const vids=new Set();
+                      ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+                        const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)vids.add(vm[1]);
+                        if(!rec.thumb)rec.thumb=thumbOf(a);
+                      });
+                      rec.videoCount=vids.size;
+                      rec.moreVideos=vids.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
+                      rec.counted=true;render(rec);
+                    }
+                  }catch(e){}
+                }
+              }
+            }catch(e){failed++;lastErr=String(e&&e.message||e);}
+            done++;
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+seen.size+' حساب موجود في الموقع'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+          }
+          prog.textContent='خلص: '+seen.size+' حساب موجود في الموقع من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+          if(!seen.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
+        };
+        if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startCollect,{once:true});else startCollect();
+        return;
+      }
+      let name='';
+      const grab=()=>{const m=location.hash.match(/^#rt=(.+)/);if(m){try{name=decodeURIComponent(m[1]);}catch(e){name=m[1];}}};
+      grab();
+      if(name){
+        const start=()=>{
+          document.title=name+' — بحث Recutrans v'+RT_VERSION;
+          const css=document.createElement('style');
+          css.textContent='html,body{background:#0d0d0d!important;margin:0!important;overflow:hidden!important}body{padding:8px!important;box-sizing:border-box!important}.search-box{display:flex!important;width:100%!important}.search-box-result{position:static!important;width:100%!important;margin-top:6px!important;max-height:320px!important;overflow-y:auto!important}.search-box-result.show{display:block!important}';
+          (document.head||document.documentElement).appendChild(css);
+          const syncHeight=()=>{
+            if(!document.body)return;
+            document.documentElement.style.setProperty('background','#0d0d0d','important');
+            document.body.style.setProperty('background','#0d0d0d','important');
+            let bottom=0,right=0;
+            document.querySelectorAll('.search-box,.search-box-result').forEach(el=>{
+              const r=el.getBoundingClientRect();
+              if(r.height>0){bottom=Math.max(bottom,r.bottom);right=Math.max(right,r.right);}
+            });
+            if(!bottom)bottom=70;
+            window.parent.postMessage({rtHeight:Math.ceil(bottom)+16,rtWidth:Math.ceil(right)+16},'*');
+          };
+          if(document.body&&'ResizeObserver' in window)new ResizeObserver(syncHeight).observe(document.body);
+          if(document.body)new MutationObserver(syncHeight).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+          [300,800,1500,2500,4000].forEach(ms=>setTimeout(syncHeight,ms));
+          const isolate=inp=>{
+            const chain=new Set();let n=inp;while(n){chain.add(n);n=n.parentElement;}
+            document.querySelectorAll('body *').forEach(el=>{if(!chain.has(el)&&!el.closest('.search-box-result'))el.style.setProperty('display','none','important');});
+            chain.forEach(el=>{if(!el.style)return;for(const [k,v] of [['position','static'],['overflow','visible'],['height','auto'],['max-height','none'],['background','transparent'],['padding','0'],['margin','0'],['opacity','1'],['transform','none'],['display','block'],['visibility','visible']])el.style.setProperty(k,v,'important');});
+            const sb=inp.closest('.search-box');if(sb)sb.style.setProperty('display','flex','important');
+            inp.style.cssText+='display:block!important;visibility:visible!important;opacity:1!important;width:100%!important;height:38px!important;font-size:14px!important;background:#1b1b1b!important;color:#eee!important;border:1px solid #444!important;border-radius:6px!important;padding:0 10px!important;box-sizing:border-box!important';
+            syncHeight();
+          };
+          const type=(inp,text)=>{
+            isolate(inp);
+            inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));
+            inp.click();inp.focus();
+            let i=0;const step=()=>{
+              const v=text.slice(0,i);inp.value=v;
+              inp.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v.slice(-1)}));
+              inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:v.slice(-1)}));
+              if(i++<text.length)return setTimeout(step,35);
+              const res=document.querySelector('.search-box-result');
+              if(res){res.classList.add('show');res.style.display='block';}
+              syncHeight();
+            };step();
+          };
+          let tries=0;const tick=()=>{
+            grab();
+            const all=[...document.querySelectorAll('input.js-performer-search-suggest, input[placeholder*="Find as you type"], input[name="q"]')];
+            const inp=all.find(i=>i.getClientRects().length)||all[0];
+            if(inp&&name)return type(inp,name);
+            if(++tries<80)setTimeout(tick,200);
+          };tick();
+        };
+        if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+        return;
+      }
+    } else {
+      // Card next to the selected name that searches the site by name
+      // and shows everything that comes up, like the old inline script.
+      // The site shield blocks its own search inside an iframe in
+      // Brave/Chrome, so the card fetches the site search results
+      // through the wrapper bridge and renders them as the site's
+      // white suggestion rows. Typing in the box searches again.
+      let box=null,searchSeq=0,searchTimer=0;
+      const closeBox=()=>{searchSeq++;clearTimeout(searchTimer);if(box){box.remove();box=null;}};
+      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
+      const gmFetch=url=>new Promise((resolve,reject)=>{
+        const viaBridge=u=>new Promise((res,rej)=>{
+          const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
+          const to=setTimeout(()=>{cleanup();rej(new Error('bridge-timeout'));},15000);
+          const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
+          const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
+            if(d.ok)res(String(d.text||''));else rej(new Error((d.err||'http')+' '+d.status));};
+          window.addEventListener('message',onMsg);
+          window.postMessage({__rtReq:1,id,url:u,timeout:12000},'*');
+        });
+        const viaGm=u=>new Promise((res,rej)=>gmXhr({method:'GET',url:u,timeout:15000,anonymous:false,
+          onload:r=>{if(r.status>=200&&r.status<400)res(String(r.responseText||''));else rej(new Error('http '+r.status));},
+          onerror:r=>rej(new Error('network '+((r&&r.status)||0))),ontimeout:()=>rej(new Error('timeout'))}));
+        (async()=>{let err;
+          for(const u of [url,url.replace(ORIGIN,'https://recu.me')]){
+            for(const fn of [viaBridge,viaGm]){
+              try{const h=await fn(u);
+                if(/Security Check|Verifying your connection|Establishing a secure connection/i.test(h))throw new Error('security');
+                if(h)return resolve(h);
+              }catch(e){err=e;}
+            }
+          }
+          reject(err||new Error('empty'));
+        })();
+      });
+      const open=(raw,rect)=>{
+        const name=String(raw||'').trim().replace(/^@/,'');
+        if(!name||name.length>45||name.includes('\n'))return;
+        closeBox();
+        box=document.createElement('div');
+        const top=Math.min(window.innerHeight-220,Math.max(10,rect.bottom+8));
+        const left=Math.min(window.innerWidth-340,Math.max(10,rect.left));
+        box.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;width:320px;z-index:2147483647;background:#0d0d0d;border:1px solid #ffb300;border-radius:8px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 25px #000c;font:12px system-ui;color:#eee';
+        const header=document.createElement('div');
+        header.style.cssText='display:flex;gap:8px;align-items:center;padding:4px 8px;background:#1b1b1b;cursor:move;user-select:none';
+        const title=document.createElement('b');title.textContent=name;
+        title.style.cssText='color:#ffb300;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        const ver=document.createElement('span');ver.textContent='v'+RT_VERSION;ver.style.cssText='color:#777;font-size:10px';
+        const tabLink=document.createElement('a');tabLink.textContent='تاب ↗';tabLink.target='_blank';tabLink.rel='noopener noreferrer';
+        tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name);
+        tabLink.style.cssText='color:#8ab4f8;margin-inline-start:auto;text-decoration:none';
+        const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='✕';closeBtn.title='Close';
+        closeBtn.style.cssText='background:none;border:0;color:#eee;cursor:pointer;font:12px system-ui;padding:2px 4px';
+        closeBtn.addEventListener('click',closeBox);
+        header.append(title,ver,tabLink,closeBtn);
+        const body=document.createElement('div');body.style.cssText='padding:8px';
+        const inp=document.createElement('input');inp.value=name;inp.autocomplete='off';inp.spellcheck=false;
+        inp.style.cssText='display:block;width:100%;height:38px;font-size:14px;background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:0 10px;box-sizing:border-box';
+        const results=document.createElement('div');
+        results.style.cssText='margin-top:6px;max-height:320px;overflow-y:auto;border-radius:4px';
+        body.append(inp,results);
+        box.append(header,body);
+        (document.body||document.documentElement).appendChild(box);
+        header.addEventListener('mousedown',e=>{
+          if(e.target===tabLink||e.target===closeBtn)return;
+          const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+          const mv=ev=>{box.style.left=ev.clientX-dx+'px';box.style.top=ev.clientY-dy+'px';};
+          const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);};
+          addEventListener('mousemove',mv);addEventListener('mouseup',up);
+          e.preventDefault();
+        });
+        const rowEl=(n,meta,thumb)=>{
+          const a=document.createElement('a');
+          a.href=ORIGIN+'/performer/'+encodeURIComponent(n)+'/likes';a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='display:flex;align-items:center;gap:10px;background:#fff;color:#111;padding:6px;text-decoration:none;font-size:14px;border-bottom:1px solid #eee';
+          if(thumb){
+            const wrap=document.createElement('div');
+            wrap.style.cssText='position:relative;width:150px;height:94px;flex:0 0 150px;overflow:hidden;border-radius:5px;background:#222';
+            const im=document.createElement('img');im.loading='lazy';im.referrerPolicy='no-referrer';im.alt=n;
+            im.style.cssText='position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block';
+            im.onerror=()=>wrap.remove();im.src=thumb;wrap.appendChild(im);a.appendChild(wrap);
+          }
+          const sp=document.createElement('span');sp.textContent=(thumb?'':'👤 ')+n;sp.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+          a.appendChild(sp);
+          if(meta){const m=document.createElement('span');m.textContent=meta;m.style.cssText='margin-inline-start:auto;color:#666;font-size:12px;white-space:nowrap';a.appendChild(m);}
+          a.addEventListener('mouseenter',()=>a.style.background='#eee');
+          a.addEventListener('mouseleave',()=>a.style.background='#fff');
+          return a;
+        };
+        const noteEl=text=>{
+          const d=document.createElement('div');d.textContent=text;
+          d.style.cssText='color:#999;padding:6px 2px 0';return d;
+        };
+        const search=async q=>{
+          const seq=++searchSeq;
+          title.textContent=q;
+          tabLink.href=ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q);
+          results.textContent='';results.appendChild(noteEl('بدوّر في الموقع…'));
+          const cacheKey='rt-search-v4:'+q.toLowerCase();
+          try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
+            if(cached&&Date.now()-cached.ts<86400000&&cached.rows&&cached.rows.length&&cached.rows.every(r=>r.thumb)){
+              results.textContent='';cached.rows.forEach(r=>results.appendChild(rowEl(r.name,r.meta,r.thumb)));return;
+            }}catch(e){}
+          let html=null,lastErr='';
+          for(let attempt=0;attempt<2&&!html;attempt++){
+            try{html=await gmFetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(q));}
+            catch(e){lastErr=String(e&&e.message||e);if(attempt===0)await new Promise(r=>setTimeout(r,2500));}
+            if(seq!==searchSeq)return;
+          }
+          if(!box||seq!==searchSeq)return;
+          results.textContent='';
+          if(!html){
+            results.appendChild(noteEl('البحث في الموقع اتحجب'+(lastErr?' ('+lastErr+')':'')+' — دوس «تاب ↗» فوق يفتح البحث في تاب.'));
+            return;
+          }
+          const doc=new DOMParser().parseFromString(html,'text/html');
+          const seen=new Map();
+          doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+            const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+            let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+            if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||n.toLowerCase()==='request'||seen.has(n.toLowerCase()))return;
+            let meta=(a.textContent||'').replace(/\s+/g,' ').trim();
+            meta=meta.replace(n,'').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,'').trim();
+            if(meta.length>24||/views?|recordings?|videos?/i.test(meta))meta='';
+            let thumb='';
+            const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+            for(const root of roots){
+              for(const el of root.querySelectorAll('img,[data-src],[data-lazy],[data-thumb]')){
+                let src=el.currentSrc||el.getAttribute('src')||el.getAttribute('data-src')||el.getAttribute('data-lazy')||el.getAttribute('data-thumb')||'';
+                if(src&&!/^data:/i.test(src)&&!/recu-og|logo|placeholder|blank/i.test(src)){
+                  thumb=src.startsWith('//')?'https:'+src:src.startsWith('/')?ORIGIN+src:src;break;
+                }
+              }
+              if(thumb)break;
+            }
+            seen.set(n.toLowerCase(),{name:n,meta,thumb});
+          });
+          const rows=[...seen.values()]
+            .sort((a,b)=>(b.name.toLowerCase()===q.toLowerCase())-(a.name.toLowerCase()===q.toLowerCase()))
+            .slice(0,12);
+          if(!rows.length){results.appendChild(noteEl('الاسم ده مش موجود في الموقع.'));return;}
+          const rowEls=rows.map(r=>{const el=rowEl(r.name,r.meta,r.thumb);results.appendChild(el);return el;});
+          // Thumbnails come from the site tab worker (same-origin),
+          // because direct cross-origin fetches get shield-blocked.
+          if(rows.some(r=>!r.thumb)){
+            const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+            const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+            let opened=false;
+            if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
+              try{window.postMessage({__rtOpenTab:1,url:ORIGIN+'/'},'*');opened=true;}catch(e){}
+            }
+            const jobId='sel'+Date.now();
+            const diag=noteEl('بيجيب الصور…');results.appendChild(diag);
+            gmSet('rt-collect-job',JSON.stringify({id:jobId,mode:'thumb',names:rows.map(r=>r.name),ts:Date.now()}));
+            const t0=Date.now();
+            const timer=setInterval(()=>{
+              if(!box||seq!==searchSeq||Date.now()-t0>90000){
+                clearInterval(timer);
+                if(opened)try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}
+                return;
+              }
+              let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
+              if(!res||res.id!==jobId)return;
+              (res.rows||[]).forEach(wr=>{
+                if(!wr.thumb)return;
+                rows.forEach((r,i)=>{
+                  if(r.thumb)return;
+                  if(wr.name.toLowerCase()===r.name.toLowerCase()||(wr.aliases||[]).some(a=>a.toLowerCase()===r.name.toLowerCase())){
+                    r.thumb=wr.thumb;
+                    const fresh=rowEl(r.name,r.meta,wr.thumb);
+                    rowEls[i].replaceWith(fresh);rowEls[i]=fresh;
+                  }
+                });
+              });
+              if(res.finished){
+                clearInterval(timer);
+                diag.remove();
+                if(opened)try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}
+                try{localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),rows}));}catch(e){}
+              }
+            },700);
+          }
+
+        };
+        inp.addEventListener('input',()=>{
+          clearTimeout(searchTimer);
+          const q=inp.value.trim();
+          if(q.length<2)return;
+          searchTimer=setTimeout(()=>search(q),350);
+        });
+        inp.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();e.stopPropagation();});
+        search(name);
+      };
+      document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))closeBox();},true);
+      document.addEventListener('mouseup',e=>{
+        if(box&&box.contains(e.target))return;
+        const sel=window.getSelection();if(!sel||sel.rangeCount===0)return;
+        const anchor=sel.anchorNode&&sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode&&sel.anchorNode.parentElement;
+        if(anchor&&anchor.closest&&anchor.closest('input,textarea,select,[contenteditable="true"]'))return;
+        const t=String(sel).trim();
+        if(t)open(t,sel.getRangeAt(0).getBoundingClientRect());
+      });
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBox();});
+      // Clicking a name opens the card too, no need to highlight it,
+      // and the site's own link must never open another window.
+      const nameFromEvent=e=>{
+        if(/^\/search/.test(location.pathname)||/^\/models\/?$/.test(location.pathname))return ''; // search results open normally
+        const t=e.target;
+        if(!t||!t.closest||t.closest('button,input,textarea,select,[contenteditable="true"],#rt-collect-all,header,nav'))return '';
+        const navLink=t.closest('a[href]');
+        if(navLink){
+          let path='';try{path=new URL(navLink.href).pathname;}catch(err){}
+          if(/^\/(models|search|images|jobs|home)?\/?$/.test(path))return '';
+        }
+        const tagged=t.closest('a[data-rt-name]');
+        if(tagged)return tagged.dataset.rtName;
+        const modelsLink=t.closest('a[href*="/models/"]');
+        if(modelsLink){
+          const m=(modelsLink.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+          if(m){try{return decodeURIComponent(m[1]);}catch(err){return m[1];}}
+        }
+        const anyLink=t.closest('a[href]');
+        const linkTxt=anyLink?(anyLink.textContent||'').trim():'';
+        if(/^[A-Za-z0-9_.-]{2,45}$/.test(linkTxt))return linkTxt;
+        const card=t.closest('div,li,article,section');
+        if(card){
+          const inner=card.querySelector('a[href*="/models/"]');
+          if(inner){
+            const m=(inner.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+            const txt=(t.textContent||'').trim();
+            if(m&&(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)||t.tagName==='IMG')){
+              try{return decodeURIComponent(m[1]);}catch(err){return m[1];}
+            }
+          }
+        }
+        const txt=(t.textContent||'').trim();
+        if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt)&&!t.querySelector('img'))return txt;
+        return '';
+      };
+      let lastNameClick=0;
+      const onNamePress=e=>{
+        if(box&&box.contains(e.target))return;
+        if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||(e.button!==undefined&&e.button!==0))return;
+        const name=nameFromEvent(e);
+        if(!name)return;
+        e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+        if(e.type==='click'&&Date.now()-lastNameClick<600)return;
+        if(e.type!=='click')lastNameClick=Date.now();
+        open(name,e.target.getBoundingClientRect());
+      };
+      document.addEventListener('pointerdown',onNamePress,true);
+      document.addEventListener('mousedown',onNamePress,true);
+      document.addEventListener('click',onNamePress,true);
+      // Neutralize name links themselves so the site cannot open
+      // an external room tab from them.
+      const neutralize=()=>{
+        if(/^\/search/.test(location.pathname)||/^\/models\/?$/.test(location.pathname))return;
+        document.querySelectorAll('a[href]').forEach(a=>{
+          if(box&&box.contains(a))return;
+          if(a.closest('header,nav'))return;
+          let path='';try{path=new URL(a.href).pathname;}catch(err){}
+          if(/^\/(models|search|images|jobs|home)?\/?$/.test(path))return;
+          const txt=(a.textContent||'').trim();
+          const href=a.getAttribute('href')||'';
+          const m=href.match(/\/models\/[^/]+\/([^/?#]+)/);
+          let name='';
+          if(m){try{name=decodeURIComponent(m[1]);}catch(err){name=m[1];}}
+          else if(/^[A-Za-z0-9_.-]{2,45}$/.test(txt))name=txt;
+          if(!name)return;
+          a.dataset.rtName=name;
+          a.removeAttribute('target');
+          a.setAttribute('href','javascript:void(0)');
+        });
+      };
+      neutralize();
+      new MutationObserver(()=>neutralize()).observe(document.documentElement,{childList:true,subtree:true});
+      setInterval(neutralize,2000);
+      if(!IS_CAMGIRL)return;
+    }
+  }
 
   // CamGirlFinder: receive frame captured by Camera button, upload + search.
   if (IS_CAMGIRL) {
@@ -45,6 +586,393 @@
       };
       if (document.body) show(); else document.addEventListener('DOMContentLoaded', show, { once: true });
     };
+    // Collect all aliases from face-search results, search each on
+    // Recutrans, and aggregate performer + video links in one panel.
+    (() => {
+      const ORIGIN='https://recutrans.me';
+      const gmXhr=opts=>{try{if(window.__rtGM&&window.__rtGM.xhr)return window.__rtGM.xhr(opts);}catch(e){} if(typeof GM_xmlhttpRequest==='function')return GM_xmlhttpRequest(opts); opts.onerror&&opts.onerror({});};
+      const htmlCache=new Map();
+      const fetchHtml=url=>{
+        if(htmlCache.has(url))return htmlCache.get(url);
+        const viaBridge=u=>new Promise((resolve,reject)=>{
+          const id='rt'+Date.now()+'-'+Math.random().toString(36).slice(2);
+          const to=setTimeout(()=>{cleanup();reject(new Error('bridge-timeout'));},25000);
+          const cleanup=()=>{clearTimeout(to);window.removeEventListener('message',onMsg);};
+          const onMsg=ev=>{const d=ev.data;if(!d||d.__rtRes!==1||d.id!==id)return;cleanup();
+            if(d.ok)resolve(String(d.text||''));else reject(new Error((d.err||'http')+' '+d.status));};
+          window.addEventListener('message',onMsg);
+          window.postMessage({__rtReq:1,id,url:u,timeout:20000},'*');
+        });
+        const viaGm=u=>new Promise((resolve,reject)=>gmXhr({method:'GET',url:u,timeout:20000,anonymous:false,
+          onload:r=>{if(r.status>=200&&r.status<400)resolve(String(r.responseText||''));else reject(new Error('http '+r.status));},
+          onerror:r=>reject(new Error('network '+((r&&r.status)||0))),ontimeout:()=>reject(new Error('timeout'))}));
+        const once=async()=>{let err;
+          for(const fn of [viaBridge,viaGm]){
+           for(const u of [url,url.replace(ORIGIN,'https://recu.me')]){
+            try{const h=await fn(u);
+              if(/Security Check|Verifying your connection|Establishing a secure connection/i.test(h))throw new Error('security');
+              if(!h)throw new Error('empty');
+              return h;
+            }catch(e){err=e;}
+           }
+          }
+          throw err;};
+        const pr=(async()=>{let err;for(let i=0;i<2;i++){try{return await once();}catch(e){err=e;await new Promise(r=>setTimeout(r,1000*(i+1)));}}throw err;})();
+        htmlCache.set(url,pr);pr.catch(()=>htmlCache.delete(url));return pr;
+      };
+      const abs=u=>{if(!u)return '';u=String(u).trim();if(u.startsWith('//'))return 'https:'+u;if(u.startsWith('/'))return ORIGIN+u;return u;};
+      const thumbOf=a=>{
+        const roots=[a,a.parentElement,a.closest&&a.closest('div,li,article')].filter(Boolean);
+        for(const root of roots){
+          const els=[root,...root.querySelectorAll('img,source,[style*="background"],[data-src],[data-lazy],[data-thumb],[data-image]')];
+          for(const el of els){
+            let s='';
+            for(const at of ['currentSrc','src','data-src','data-lazy','data-thumb','data-image','data-original','data-poster','data-preview','data-background','poster']){
+              s=(at==='currentSrc'?el.currentSrc:el.getAttribute&&el.getAttribute(at))||'';if(s&&!/^data:image\/(gif|svg)/i.test(s))break;s='';
+            }
+            if(!s&&el.getAttribute){const ss=el.getAttribute('srcset')||el.getAttribute('data-srcset')||'';if(ss)s=ss.split(',').pop().trim().split(/\s+/)[0];}
+            if(!s&&el.getAttribute){const m=(el.getAttribute('style')||'').match(/url\(["']?([^"')]+)/);if(m)s=m[1];}
+            s=abs(s);if(s&&!/recu-og|logo|placeholder|blank/i.test(s))return s;
+          }
+        }
+        return '';
+      };
+      const thumbOfLive=a=>{
+        // On the live results page pick the biggest real photo in the
+        // card; platform logos/icons are small or named like a platform.
+        let card=a;
+        for(let i=0;i<5&&card.parentElement;i++){
+          card=card.parentElement;
+          if(card.querySelectorAll('a[href*="/models/"]').length>1){card=card.parentElement||card;break;}
+        }
+        const bad=/logo|icon|sprite|chaturbate|stripchat|bongacams|myfreecams|camsoda|livejasmin|flirt4free|streamate|imlive|xlovecam|jerkmate|placeholder|blank/i;
+        let best='',bestArea=0;
+        (card||a).querySelectorAll('img').forEach(im=>{
+          const src=im.currentSrc||im.getAttribute('src')||im.getAttribute('data-src')||'';
+          if(!src||bad.test(src)||bad.test(im.alt||'')||bad.test(im.className||''))return;
+          const r=im.getBoundingClientRect(),area=r.width*r.height;
+          if(r.width<80||area<6000)return;
+          if(area>bestArea){bestArea=area;best=src;}
+        });
+        return best?abs(best):'';
+      };
+      const normName=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      const editDist=(a,b)=>{
+        const dp=Array.from({length:b.length+1},(_,i)=>i);
+        for(let i=1;i<=a.length;i++){let prev=dp[0];dp[0]=i;
+          for(let j=1;j<=b.length;j++){const tmp=dp[j];dp[j]=Math.min(dp[j]+1,dp[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=tmp;}}
+        return dp[b.length];
+      };
+      const nameSimilarity=(a,b)=>{
+        a=normName(a);b=normName(b);if(!a||!b)return 0;if(a===b)return 1;
+        return 1-editDist(a,b)/Math.max(a.length,b.length);
+      };
+      const closeName=(a,b)=>{
+        const x=normName(a),y=normName(b);if(!x||!y)return false;if(x===y)return true;
+        if(Math.min(x.length,y.length)>=5&&(x.includes(y)||y.includes(x))&&Math.abs(x.length-y.length)<=2)return true;
+        return nameSimilarity(x,y)>=0.70;
+      };
+      const isVisible=el=>{
+        for(let n=el;n&&n!==document.body;n=n.parentElement){
+          const cs=getComputedStyle(n);
+          if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)===0)return false;
+        }
+        return !!(el.getClientRects&&el.getClientRects().length);
+      };
+      const cardMeta=a=>{
+        let distance=null,gender='',trap=false;
+        const readText=text=>{
+          const t=String(text||'').toLowerCase();
+          if(/\btrap\b/.test(t))trap=true;
+          if(!gender){
+            if(/♀|\b(female|woman|women|girl|femme)\b|gender[-_ ]?f\b|sex[-_ ]?f\b/.test(t))gender='female';
+            else if(/⚥|👫|💑|\bcouple\b|gender[-_ ]?c\b/.test(t))gender='couple';
+            else if(/⚧|\b(trans|transgender)\b/.test(t))gender='trans';
+            else if(/♂|\b(male|man|men|boy)\b|gender[-_ ]?m\b|sex[-_ ]?m\b/.test(t))gender='male';
+          }
+          if(distance===null){
+            const dm=t.match(/(?:distance\s*[:=]?\s*)?\b(0\.\d{2,3}|1\.\d{2,3})\b/);
+            if(dm)distance=parseFloat(dm[1]);
+          }
+        };
+        readText([a.getAttribute('href'),a.getAttribute('title'),a.getAttribute('aria-label'),
+          a.className,a.dataset&&a.dataset.distance,a.dataset&&a.dataset.gender,
+          a.dataset&&a.dataset.sex,a.dataset&&a.dataset.category].join(' '));
+        let node=a;
+        for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
+          if(depth>0){
+            const names=new Set();
+            node.querySelectorAll('a[href*="/models/"]').forEach(x=>{
+              const mm=(x.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+              if(mm)names.add(mm[1].toLowerCase());
+            });
+            if(names.size>1)break; // container spans multiple results: meta would be ambiguous
+          }
+          let extra='';
+          node.querySelectorAll&&node.querySelectorAll('[title],[aria-label],[alt],svg,img,i,span').forEach(x=>{
+            extra+=' '+(x.getAttribute&&x.getAttribute('title')||'')+' '+(x.getAttribute&&x.getAttribute('aria-label')||'')+
+              ' '+(x.getAttribute&&x.getAttribute('alt')||'')+' '+(typeof x.className==='string'?x.className:'')+
+              ' '+(x.getAttribute&&x.getAttribute('src')||'')+' '+(x.dataset?Object.values(x.dataset).join(' '):'');
+          });
+          readText((node.innerText||node.textContent||'')+' '+extra);
+          if(distance!==null&&gender)break;
+        }
+        return {distance,gender,trap};
+      };
+      const resultCandidates=()=>{
+        const byName=new Map();
+        document.querySelectorAll('a[href*="/models/"],a[data-rt-name]').forEach(a=>{
+          const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
+          let n=a.dataset&&a.dataset.rtName||'';
+          if(!n&&m){try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}}
+          if(!n)return;
+          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
+          if(/^(chaturbate|camgirlfinder|models|search|images|trap|stripchat|amateurtv|bongacams|cam4|camsoda|cherrytv|dreamcam|flirt4free|imlive|livejasmin|myfreecams|showuptv|streamate|streamray|xlovecam|cgfcamgirlfinder|cgf|contact|deutsch|english|finished|persons|schedule)$/i.test(n))return;
+          const meta=cardMeta(a);
+          const cand={name:n,distance:meta.distance,gender:meta.gender,trap:meta.trap,visible:isVisible(a),thumb:thumbOfLive(a)};
+          cand.qualifies=cand.visible&&a.getClientRects().length>0&&(a.textContent||'').trim().length>0&&!cand.trap&&
+            cand.gender!=='male'&&cand.gender!=='trans';
+          const key=normName(n),old=byName.get(key);
+          if(!old||(cand.qualifies&&!old.qualifies)||
+             (cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
+        });
+        document.querySelectorAll('div,span,a,h1,h2,h3,h4').forEach(h=>{
+          const n=(h.textContent||'').trim();
+          // A heading candidate must contain a letter: distance badges
+          // ("0.900"), ages ("26") and percentages are not names, and
+          // searching them wastes requests and triggers the site shield.
+          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!/[A-Za-z]/.test(n))return;
+          if(/^(chaturbate|camgirlfinder|models|search|images|trap|stripchat|amateurtv|bongacams|cam4|camsoda|cherrytv|dreamcam|flirt4free|imlive|livejasmin|myfreecams|showuptv|streamate|streamray|xlovecam|cgfcamgirlfinder|cgf|contact|deutsch|english|finished|persons|schedule)$/i.test(n))return;
+          const meta=cardMeta(h);
+          if(meta.distance===null)return;
+          const cand={name:n,distance:meta.distance-10,gender:meta.gender,trap:meta.trap,visible:true,heading:true,thumb:thumbOfLive(h)};
+          cand.qualifies=true;
+          const key=normName(n),old=byName.get(key);
+          if(!old||(cand.qualifies&&!old.qualifies)||(cand.qualifies===old.qualifies&&(cand.distance??99)<(old.distance??99)))byName.set(key,cand);
+        });
+        // On a model/person page the current model may not be a /models/ link;
+        // seed it so collect also searches her own name plus the similar ones.
+        const cur=location.pathname.match(/^\/models\/[^/]+\/([^/?#]+)/);
+        if(cur){let cn;try{cn=decodeURIComponent(cur[1]);}catch(e){cn=cur[1];}
+          if(/^[A-Za-z0-9_.-]{2,45}$/.test(cn)&&!byName.has(normName(cn)))
+            byName.set(normName(cn),{name:cn,distance:0,gender:null,trap:false,visible:true,qualifies:true});}
+        const all=[...byName.values()];
+        const heads=all.filter(c=>c.qualifies&&(c.heading||/^\/models\//.test(location.pathname)));
+        const withDist=heads.length?heads:all.filter(c=>c.qualifies&&c.distance!==null&&c.distance!==undefined);
+        const qualifying=(withDist.length?withDist:all.filter(c=>c.qualifies)).sort((x,y)=>(x.distance??99)-(y.distance??99));
+        if(!qualifying.length)return {names:[],total:all.length,excluded:all.length,anchor:null};
+        const anchor=qualifying[0];
+        const picked=qualifying.slice(0,60);
+        return {debug:all.filter(c=>c.heading).map(c=>c.name+':'+c.distance).join(','),names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
+          excluded:all.length-picked.length,anchor:anchor.name};
+      };
+      let panel=null;
+      const collect=async btn=>{
+        const picked=resultCandidates();
+        const names=picked.names;
+        if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
+        btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
+        if(panel)panel.remove();
+        panel=document.createElement('div');
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        const grid=document.createElement('div');panel.appendChild(grid);
+        const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
+        document.body.appendChild(panel);
+        const cardEls=new Map();
+        const visibleCount=()=>[...performers.values()].filter(p=>p.existing||p.videoCount>0).length;
+        const renderCard=p=>{
+          if(!(p.existing||p.videoCount>0)){const old=cardEls.get(normName(p.name));if(old){old.remove();cardEls.delete(normName(p.name));}return;}
+          empty.remove();
+          let a=cardEls.get(normName(p.name));
+          if(!a){a=document.createElement('a');a.target='_blank';a.rel='noopener noreferrer';
+            a.style.cssText='display:flex;direction:ltr;align-items:center;gap:14px;padding:10px 6px;color:#eee;text-decoration:none;border-bottom:1px solid #222;font-size:16px';
+            a.innerHTML='<div class="rt-wrap" style="position:relative;width:168px;height:105px;flex:0 0 168px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><div class="rt-ph" style="width:168px;height:105px;flex:0 0 168px;align-items:center;justify-content:center;border-radius:5px;background:#2a2a2a;color:#ffb300;font-size:24px;font-weight:700"></div><span class="rt-cap"></span>';
+            cardEls.set(normName(p.name),a);grid.appendChild(a);}
+          a.href=ORIGIN+'/performer/'+encodeURIComponent(p.name)+'/likes';
+          const wrap=a.querySelector('.rt-wrap'),im=a.querySelector('img'),ph2=a.querySelector('.rt-ph'),cap=a.querySelector('.rt-cap');
+          ph2.textContent=(p.name[0]||'?').toUpperCase();
+          const sheet=p.sheet!==false;
+          im.alt=p.name;im.style.width=(sheet?400:100)+'%';im.style.height=(sheet?400:100)+'%';
+          if(p.thumb&&im.dataset.src!==p.thumb){im.dataset.src=p.thumb;im.onerror=()=>{wrap.style.display='none';ph2.style.display='flex';};im.src=p.thumb;}
+          wrap.style.display=p.thumb?'block':'none';ph2.style.display=p.thumb?'none':'flex';
+          cap.textContent=p.name+'  ('+[...p.aliases].join('، ')+')'+(p.counted?' — '+p.videoCount+(p.moreVideos?'+':'')+' فيديو':'');
+        };
+        const performers=new Map(), excludedAccounts=new Set();let done=0,failed=0,lastErr='';
+        const cacheKey='rt-collect-v2:'+names.map(normName).sort().join('|');
+        try{const cached=JSON.parse(localStorage.getItem(cacheKey)||'[]');
+          cached.forEach(p=>{if(!(p.existing||p.videoCount>0))return;const rec={name:p.name,thumb:p.thumb||'',sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:new Set(p.aliases||[])};performers.set(normName(p.name),rec);renderCard(rec);});}catch(e){}
+        // Only accounts verified to exist on the site render as
+        // image cards, progressively as each one is counted.
+        const seedEls=new Map();
+        const queue=[...names].sort((a,b)=>normName(a).localeCompare(normName(b)));
+        const worker=async()=>{
+          let firstName=true;
+          while(queue.length){
+            const name=queue.shift();
+            if(!firstName)await new Promise(r=>setTimeout(r,700));
+            firstName=false;
+            try{
+              const html=await fetchHtml(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name));
+              const doc=new DOMParser().parseFromString(html,'text/html');
+              const local=new Map();
+              doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
+                const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
+                let n;try{n=decodeURIComponent(m[1]);}catch(e){n=m[1];}
+                if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n))return;
+                if(!closeName(n,name)){excludedAccounts.add(normName(n));return;}
+                const nl=normName(n);
+                if(!local.has(nl))local.set(nl,{name:n,thumb:thumbOf(a),score:nameSimilarity(n,name)});
+              });
+              const found=[...local.values()]
+                .sort((x,y)=>y.score-x.score||x.name.localeCompare(y.name)).slice(0,4)
+                .filter(x=>performers.has(normName(x.name))||performers.size<40)
+                .map(x=>{
+                  const nl=normName(x.name);
+                  if(!performers.has(nl))performers.set(nl,{name:x.name,thumb:x.thumb||'',sheet:x.thumb?x.sheet!==false:false,aliases:new Set()});
+                  const rec0=performers.get(nl);rec0.aliases.add(name);rec0.existing=true;
+                  if(x.thumb&&!rec0.thumb)rec0.thumb=x.thumb;
+                  renderCard(rec0);
+                  return x.name;
+                });
+              let countFailed=false;
+              for(const pname of found){
+                const rec=performers.get(normName(pname));
+                if(rec&&rec.counted)continue;
+                try{
+                  const lh=await fetchHtml(ORIGIN+'/performer/'+encodeURIComponent(pname)+'/likes');
+                  const ld=new DOMParser().parseFromString(lh,'text/html');
+                  const seen=new Set();let bestThumb=null,bestViews=-1;
+                  ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+                    const href=abs(a.getAttribute('href'));const vm=href.match(/\/video\/([^/?#]+)/);if(!vm||seen.has(vm[1]))return;
+                    seen.add(vm[1]);
+                    const card=a.closest('div,li,article')||a;
+                    const t=(card.textContent||'').replace(/\s+/g,' ');
+                    const vm2=t.match(/([\d][\d,.]*\s*[KMB]?)\s*(?:views?|watched)/i)||t.match(/(?:views?|watched)\D{0,12}([\d][\d,.]*\s*[KMB]?)/i);
+                    let views=0;
+                    if(vm2){const raw=vm2[1].replace(/,/g,'').trim();const mult=/K$/i.test(raw)?1e3:/M$/i.test(raw)?1e6:/B$/i.test(raw)?1e9:1;views=parseFloat(raw)*mult||0;}
+                    const th=thumbOf(a)||thumbOf(card);
+                    if(th&&views>=bestViews){bestViews=views;bestThumb=th;}
+                  });
+                  if(rec){rec.videoCount=seen.size;rec.moreVideos=seen.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
+                    if(!bestThumb){const og=ld.querySelector('meta[property="og:image"],meta[name="twitter:image"]');const os=og&&abs(og.getAttribute('content'));if(os&&!/recu-og|logo/i.test(os))bestThumb=os;}
+                    if(!bestThumb)bestThumb=thumbOf(ld.body||ld.documentElement);
+                    if(bestThumb){rec.thumb=bestThumb;rec.sheet=!/recu-og|og:image/i.test(bestThumb);}rec.counted=true;renderCard(rec);}
+                }catch(e){countFailed=true;lastErr=String(e&&e.message||e);}
+              }
+              const seed=seedEls.get(normName(name));
+              if(seed&&!countFailed){seed.remove();seedEls.delete(normName(name));}
+              else if(seed){seed.style.opacity='1';const cap=seed.querySelector('.rt-cap');if(cap)cap.textContent=name+' — ⚠ ما اتحققش، الموقع رفض الطلب ('+lastErr+')';}
+            }catch(e){failed++;lastErr=String(e&&e.message||e);
+              const seed=seedEls.get(normName(name));
+              if(seed){seed.style.opacity='1';const cap=seed.querySelector('.rt-cap');if(cap)cap.textContent=name+' — ⚠ ما اتحققش، الموقع رفض الطلب ('+lastErr+')';}}
+            done++;btn.textContent='بيجمع… '+done+'/'+names.length;
+            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+visibleCount()+' حساب'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+          }
+        };
+        await worker();
+        try{localStorage.setItem(cacheKey,JSON.stringify([...performers.values()].filter(p=>p.existing||p.videoCount>0).map(p=>({name:p.name,thumb:p.thumb,sheet:p.sheet,videoCount:p.videoCount,moreVideos:!!p.moreVideos,counted:!!p.counted,existing:true,aliases:[...p.aliases]}))));}catch(e){}
+        [...performers.values()].filter(p=>p.existing||p.videoCount>0).sort((a,b)=>a.name.localeCompare(b.name))
+          .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
+        seedEls.forEach(el=>grid.appendChild(el));
+        prog.textContent='خلص: '+visibleCount()+' حساب موجود في الموقع من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+        if(!visibleCount()){empty.textContent=failed?'البحث في الموقع اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
+        btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+      };
+
+      const collectInPage=async btn=>{
+        if(btn.disabled)return;
+        btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
+        if(/^\/models\//.test(location.pathname)&&!location.hash){const first=[...document.querySelectorAll('a,img,div')].find(e=>e.getClientRects().length&&e.querySelector&&e.querySelector('img'));if(first)first.click();location.hash='1';await new Promise(r=>setTimeout(r,2500));}
+        // Expand Show more so collect covers extra results too.
+        for(let i=0;i<10;i++){
+          const more=[...document.querySelectorAll('button,a,div,span')].find(e=>/^▶?\s*Show more results$/i.test((e.textContent||'').trim())&&e.getClientRects().length);
+          if(!more)break;
+          more.click();
+          await new Promise(r=>setTimeout(r,900));
+        }
+        const picked=resultCandidates();
+        const names=picked.names;
+        if(!names.length){collect(btn);return;}
+        if(panel)panel.remove();
+        panel=document.createElement('div');
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
+        const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        head.append(title,close);panel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');panel.appendChild(prog);
+        const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#ffb300;display:none';panel.appendChild(note);
+        const openBtn=document.createElement('button');openBtn.type='button';openBtn.textContent='افتح تاب الموقع عشان يبحث';
+        openBtn.style.cssText='display:none;margin-top:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+        openBtn.onclick=()=>{window.open(ORIGIN+'/','_blank');note.textContent='سيب تاب الموقع مفتوح وارجع هنا، النتائج هتظهر في الكارت ده.';openBtn.style.display='none';};
+        panel.appendChild(openBtn);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';panel.appendChild(grid);
+        document.body.appendChild(panel);
+        const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
+        const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
+        const id='job'+Date.now();
+        let workerWin=null,workerViaBridge=false;
+        if(Date.now()-Number(gmGet('rt-collect-heartbeat')||0)>6000){
+          try{window.postMessage({__rtOpenTab:1,url:ORIGIN+'/'},'*');workerViaBridge=true;}catch(e){}
+          if(!workerViaBridge){try{workerWin=window.open(ORIGIN+'/','_blank');if(workerWin){workerWin.blur();window.focus();}}catch(e){}}
+        }
+        const closeWorker=()=>{if(workerViaBridge){try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}workerViaBridge=false;}
+          if(workerWin&&!workerWin.closed)workerWin.close();};
+        gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
+        btn.disabled=true;btn.textContent='بيجمع…';
+        let stopped=false,started=Date.now();
+        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
+        document.addEventListener('mousedown',outsideClose,true);
+        close.onclick=closePanel;
+        const renderRow=rec=>{
+          let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
+          if(!a){
+            a=document.createElement('a');a.dataset.name=rec.name;a.target='_blank';a.rel='noopener noreferrer';
+            a.href=ORIGIN+'/performer/'+encodeURIComponent(rec.name)+'/likes';
+            a.style.cssText='display:flex;flex-direction:column;direction:ltr;gap:6px;padding:6px;color:#eee;text-decoration:none;border:1px solid #222;border-radius:8px;font-size:14px;background:#141414';
+            a.innerHTML='<div class="rt-wrap" style="position:relative;width:100%;height:118px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:400%;height:400%;max-width:none;object-fit:cover;object-position:0 0;display:block"></div><span class="rt-cap" style="word-break:break-word"></span>';
+            grid.appendChild(a);
+          }
+          const im=a.querySelector('img'),cap=a.querySelector('.rt-cap');
+          if(rec.thumb&&im.dataset.src!==rec.thumb){im.dataset.src=rec.thumb;im.src=rec.thumb;}
+          cap.textContent=rec.name+'  ('+(rec.aliases||[]).join('، ')+')'+(rec.counted?' — '+rec.videoCount+(rec.moreVideos?'+':'')+' فيديو':'');
+        };
+        const timer=setInterval(()=>{
+          if(stopped){clearInterval(timer);return;}
+          note.style.display='none';openBtn.style.display='none';
+          let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
+          if(!res||res.id!==id)return;
+          (res.rows||[]).forEach(renderRow);
+          prog.textContent=res.finished
+            ?'خلص: '+(res.rows||[]).length+' حساب موجود في الموقع من '+res.total+' اسم'+(res.failed?' — فشل '+res.failed+' طلب'+(res.lastErr?' (آخر خطأ: '+res.lastErr+')':''):'')
+            :'اتفحص '+res.done+'/'+res.total+' اسم — لقينا '+(res.rows||[]).length+' حساب موجود في الموقع'+(res.failed?' — فشل '+res.failed+' طلب':'');
+          if(res.finished){
+            clearInterval(timer);
+            closeWorker();
+            if(!(res.rows||[]).length){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
+            btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+          }
+        },700);
+      };
+      const mount=()=>{
+        if(!(/^\/(jobs|models)\//.test(location.pathname))||document.getElementById('rt-collect-all')||!document.body)return;
+        const btn=document.createElement('button');btn.id='rt-collect-all';btn.type='button';
+        btn.textContent='اجمع كل أسمائها وحساباتها';
+        btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
+        btn.onclick=()=>collectInPage(btn);document.body.appendChild(btn);
+      };
+      if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
+      new MutationObserver(mount).observe(document.documentElement,{childList:true,subtree:true});
+    })();
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
     const waitFor = async (fn, ms) => { const t0 = Date.now();
       while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
     (async () => {
