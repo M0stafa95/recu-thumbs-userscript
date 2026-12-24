@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.66
+// @version      4.9.67
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.66';
+  const RT_VERSION='4.9.67';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -238,7 +238,7 @@
             const urls=html.match(/https?:\/\/[^"'\s<>]+\.(?:jpe?g|png|webp)(?:\?[^"'\s<>]*)?/gi)||[];
             urls.filter(u=>(vid&&u.includes(vid))||/thumb|preview|storyboard|poster|snapshot/i.test(u)).slice(0,24).forEach(push);}catch(e){}
           // This video's own images first, then the rest.
-          return out.sort((a,b)=>((vid&&b.includes(vid))?1:0)-((vid&&a.includes(vid))?1:0)).slice(0,40);};
+          return out.sort((a,b)=>((vid&&b.includes(vid))?1:0)-((vid&&a.includes(vid))?1:0)).slice(0,16);};
         const registerCandidate=u=>new Promise(res=>{let abs;try{abs=new URL(u,location.href).href;}catch(e){return res(false);}if(/logo|recu-og|warning/i.test(abs))return res(false);const i=new Image();i.onload=()=>{if(i.naturalWidth>=80&&i.naturalHeight>=45){window.__rpThumbUrl=abs;rememberThumbData(i,abs);res(true);}else res(false);};i.onerror=async()=>{const b=await gmThumbBlob(abs);if(b){window.__rpThumbUrl=abs;res(true);}else res(false);};i.src=abs;});
         const ensureThumbData=async()=>{if(window.__rpThumbData||!window.__rpThumbUrl)return window.__rpThumbData||'';
           const b=await gmThumbBlob(window.__rpThumbUrl);if(!b)return '';
@@ -248,7 +248,7 @@
         let fbBusy=false,fbTries=0;const fallback=async()=>{if(fbBusy)return;fbBusy=true;try{for(const u of candidates()){if(!window.__rpThumbUrl)await registerCandidate(u);if(done||tempShown){if(window.__rpThumbUrl)return;continue;}if(await showCandidate(u))return;}}finally{fbBusy=false;}
           // Poster/resources often appear only after the player wakes: keep
           // retrying while the panel is open instead of one shot at click.
-          if((!window.__rpThumbUrl||!window.__rpThumbData)&&document.body.contains(th)&&++fbTries<=20)setTimeout(fallback,1000);};
+          if((!window.__rpThumbUrl||!window.__rpThumbData)&&document.body.contains(th)&&++fbTries<=6)setTimeout(fallback,2000);};
         window.__rpThumbRegister=async()=>{fallback();for(let i=0;i<30&&(!window.__rpThumbUrl||!window.__rpThumbData);i++)await new Promise(r=>setTimeout(r,100));if(window.__rpThumbUrl&&!window.__rpThumbData)await ensureThumbData();return window.__rpThumbUrl||'';};
         const grab=()=>{const vv=videoEl()||v;if(!vv||done)return false;
           try{if(vv.videoWidth&&vv.readyState>=2){const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');const sc=Math.max(320/vv.videoWidth,180/vv.videoHeight);x.drawImage(vv,(320-vv.videoWidth*sc)/2,(180-vv.videoHeight*sc)/2,vv.videoWidth*sc,vv.videoHeight*sc);
@@ -258,13 +258,12 @@
         if(grab()){fallback();return;} // frame shown; still register a sendable thumb URL
         fallback(); // immediate, in parallel with frame capture below
         const vv=videoEl()||v;if(!vv)return;
-        const wasPaused=vv.paused,wasMuted=vv.muted;
-        const restore=()=>{try{if(wasPaused&&!vv.paused)vv.pause();vv.muted=wasMuted;}catch(e){}};
-        const attempt=()=>{if(done){restore();return;}if(grab()){restore();return;}
-          if(++tries>40||!document.body.contains(th)){restore();fallback();return;}setTimeout(attempt,300);};
-        ['loadeddata','canplay','seeked','playing','timeupdate'].forEach(ev=>vv.addEventListener(ev,()=>{if(grab())restore();}));
-        try{vv.muted=true;const pr=vv.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
-        setTimeout(attempt,300);
+        const attempt=()=>{if(done)return;if(grab())return;
+          if(++tries>12||!document.body.contains(th)){fallback();return;}setTimeout(attempt,500);};
+        ['loadeddata','canplay','seeked','playing'].forEach(ev=>vv.addEventListener(ev,()=>{grab();}));
+        // Never force play/pause: that can fight the site player's own
+        // inactivity/heartbeat state. Poster/candidates cover paused video.
+        setTimeout(attempt,500);
       })();
       let mode='full';const rows=[{s:'',e:''}];
       const modesEl=card.querySelector('#rp-modes'),body=card.querySelector('#rp-body'),err=card.querySelector('#rp-err'),sendBtn=card.querySelector('#rp-send');
@@ -508,23 +507,85 @@
       );
       document.body.appendChild(box);return box;
     }
-    function ensure(){
-      if(!document.body)return;
+    // Video-page background budget: the site player has its own
+    // inactivity/connection watchdog. Do not scan the whole DOM or mutate
+    // button styles on every player mutation. Cache the anchor, throttle
+    // structural checks, ignore our own UI mutations, and disconnect the
+    // observer once the buttons are stable. Scroll/resize only reposition
+    // the camera button (or rebuild once if the site removed our UI).
+    let cachedAnchor=null,lastEnsure=0,ensureTimer=0,stableChecks=0,actionsObserver=null;
+    function positionCamera(){
+      const top=document.getElementById('recu-actions-top');
+      if(!top||!cachedAnchor||!cachedAnchor.isConnected)return false;
+      const cam=top.querySelector('.recu-cam-btn');if(!cam)return false;
+      const r=cachedAnchor.getBoundingClientRect();
+      if(r.width<=0)return false;
+      const left=Math.max(8,r.left+12)+'px',topPx=Math.max(8,r.top+12)+'px';
+      if(cam.style.left!==left)cam.style.left=left;
+      if(cam.style.top!==topPx)cam.style.top=topPx;
+      return true;
+    }
+    function ensure(force){
+      if(!document.body||document.hidden)return;
+      const now=Date.now();
+      if(!force&&now-lastEnsure<2000){
+        if(!ensureTimer)ensureTimer=setTimeout(()=>{ensureTimer=0;ensure(false);},2000-(now-lastEnsure));
+        return;
+      }
+      lastEnsure=now;
       const show=isVideo()||!!performer();
       let top=document.getElementById('recu-actions-top'),bottom=document.getElementById('recu-actions-bottom');
-      if(!show){top&&top.remove();bottom&&bottom.remove();return;}
-      if(/\/video\//.test(location.pathname)){bottom&&bottom.remove();bottom=null;}else{bottom=makeStack('recu-actions-bottom');bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='';}
-      const a=anchorEl();
-      if(isVideo()&&a){const r=a.getBoundingClientRect();
-        if(r.width>0){top=makeStack('recu-actions-top');top.style.top='auto';top.style.bottom='24px';top.style.right='24px';const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.left=Math.max(8,r.left+12)+'px';cam.style.top=Math.max(8,r.top+12)+'px';cam.style.fontSize='22px';cam.style.padding='6px 10px';top.style.display='flex';}
-        else{top=makeStack('recu-actions-top');top.style.top='auto';top.style.bottom='24px';top.style.right='24px';top.style.display='flex';}
-      }else if(top)top.remove();
+      if(!show){top&&top.remove();bottom&&bottom.remove();cachedAnchor=null;return;}
+      if(/\/video\//.test(location.pathname)){bottom&&bottom.remove();bottom=null;}
+      else{
+        bottom=makeStack('recu-actions-bottom');
+        if(bottom.dataset.rtPlaced!=='1'){
+          bottom.dataset.rtPlaced='1';bottom.style.right='24px';bottom.style.bottom='24px';bottom.style.top='auto';
+          bottom.querySelector('.recu-down-btn').style.display='none';bottom.querySelector('.recu-cam-btn').style.display='';
+        }
+      }
+      const a=(cachedAnchor&&cachedAnchor.isConnected)?cachedAnchor:anchorEl();
+      cachedAnchor=a||null;
+      if(isVideo()&&a){
+        top=makeStack('recu-actions-top');
+        if(top.dataset.rtPlaced!=='1'){
+          top.dataset.rtPlaced='1';top.style.top='auto';top.style.bottom='24px';top.style.right='24px';top.style.display='flex';
+          const cam=top.querySelector('.recu-cam-btn');cam.style.position='fixed';cam.style.fontSize='22px';cam.style.padding='6px 10px';
+        }
+        positionCamera();
+        stableChecks++;
+        if(stableChecks>=2&&actionsObserver){actionsObserver.disconnect();actionsObserver=null;}
+      }else{
+        stableChecks=0;
+        if(top)top.remove();
+      }
     }
-    let raf=0;const schedule=()=>{if(raf)return;raf=requestAnimationFrame(()=>{raf=0;ensure();});};
-    window.addEventListener('scroll',schedule,{passive:true});
-    window.addEventListener('resize',schedule);
-    let timer=null;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(ensure,400);}).observe(document.documentElement,{childList:true,subtree:true});
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ensure);else ensure();
+    let raf=0;const schedulePosition=()=>{
+      if(raf)return;
+      raf=requestAnimationFrame(()=>{
+        raf=0;
+        const top=document.getElementById('recu-actions-top');
+        if(isVideo()&&(!top||!cachedAnchor||!cachedAnchor.isConnected))ensure(false);
+        else positionCamera();
+      });
+    };
+    window.addEventListener('scroll',schedulePosition,{passive:true});
+    window.addEventListener('resize',schedulePosition,{passive:true});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)ensure(true);});
+    let mutationTimer=0;
+    actionsObserver=new MutationObserver(records=>{
+      // Ignore mutations caused by our buttons/panel/Similar/toast; player
+      // and recommendation churn is debounced + throttled by ensure().
+      const ours=records.every(r=>{
+        const el=r.target&&r.target.nodeType===1?r.target:r.target&&r.target.parentElement;
+        return !!(el&&el.closest&&el.closest('#recu-actions-top,#recu-actions-bottom,#recu-panel,#rt-similar,#recu-actions-toast'));
+      });
+      if(ours)return;
+      clearTimeout(mutationTimer);
+      mutationTimer=setTimeout(()=>ensure(false),1000);
+    });
+    actionsObserver.observe(document.documentElement,{childList:true,subtree:true});
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>ensure(true),{once:true});else ensure(true);
   })();
 
   // Similar accounts panel only. No hiding of site sections.
@@ -539,7 +600,7 @@
     const me=dec(current).toLowerCase();
     const accounts=new Map(); // lowercase name -> {name,thumb}
     const fetched=new Set();
-    let state='idle', open=true, clicks=0, lastClick=0, panel=null, drawn='';
+    let state='idle', open=false, clicks=0, lastClick=0, panel=null, drawn=''; // lazy: no fetch/render until user presses Similar
 
     const vidName=a=>{
       let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
@@ -570,7 +631,7 @@
       });
     };
     const getDoc=async url=>{
-      const r=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+      const r=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(8000)});
       if(!r.ok)throw new Error('HTTP '+r.status);
       return new DOMParser().parseFromString(await r.text(),'text/html');
     };
@@ -605,12 +666,13 @@
     const render=()=>{
       label();
       if(!document.body)return;
+      if(!open){if(panel)panel.style.display='none';return;}
       if(!panel){
         panel=document.createElement('div');panel.id='rt-similar';
         panel.style.cssText='position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483646;background:#000;border:1px solid #333;border-radius:10px;padding:8px;box-sizing:border-box;color:#eee;font:14px system-ui';
       }
       if(!panel.isConnected)document.body.appendChild(panel);
-      const show=open&&(!isVideo||accounts.size>0);
+      const show=open&&(!isVideo||accounts.size>0||state==='loading'||state==='error');
       panel.style.display=show?'block':'none';
       if(!show)return;
       place();
@@ -637,7 +699,14 @@
       try{
         let url=location.origin+'/performer/'+encodeURIComponent(current)+'/similar';
         for(let page=0;page<10&&url;page++){
+          if(page>0){
+            // Space same-origin page fetches so Similar cannot compete with
+            // the player connection/heartbeat; pause while tab is hidden.
+            await new Promise(r=>setTimeout(r,900));
+            while(document.hidden)await new Promise(r=>setTimeout(r,1000));
+          }
           const doc=await getDoc(url);addFrom(doc.body);
+          if(page===0)render();
           const next=[...doc.querySelectorAll('a[href]')].find(a=>/^\W*(next|›|»)/i.test((a.textContent||'').trim()));
           url=next?new URL(next.getAttribute('href'),location.origin).href:'';
           if(fetched.has(url))break;fetched.add(url);
@@ -653,12 +722,7 @@
       if(open&&(state==='idle'||state==='error'))return loadForList();
       render();
     }};
-    const tick=()=>{
-      if(!document.body)return;
-      if(state==='idle')loadForList();
-      render();
-    };
-    setInterval(tick,700);
+    window.addEventListener('resize',()=>{if(open)render();},{passive:true});
   })();
 
 
