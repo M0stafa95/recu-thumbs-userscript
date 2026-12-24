@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.35
+// @version      4.9.36
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.35';
+  const RT_VERSION='4.9.36';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1880,12 +1880,89 @@
       el.style.setProperty('display','none','important');
     };
     const clean=()=>{
-      // Recommended/Similar grids stay visible (user order). Only the
-      // comment box is hidden; the Clips section is hideClips' job.
+      // Comment box is hidden here; every tab/section below the video
+      // (Recordings, Recommended, Clips, Similar, Comments) is
+      // hideBelowVideo's job.
       document.querySelectorAll('textarea').forEach(e=>{
         const t=(e.placeholder||'').toLowerCase();
         if(/comment/.test(t)){e.style.setProperty('display','none','important');}
       });
+    };
+    // Video page only: hide every tab and section below the player --
+    // the performer's Recordings, Recommended, Clips, Similar and
+    // Comments, including their tab buttons/links and tab panels.
+    // The player, title/actions and this script's own UI (download
+    // panel, Similar panel/buttons) are never hidden: ancestors that
+    // contain them stop the climb, so a whole page column is safe.
+    const hideBelowVideo=()=>{
+      if(!isVideo||!document.body)return;
+      const own='#rt-similar,#recu-panel,#rt-collect-all,#rt-suggest,[id^="recu-actions"],.recu-down-btn,.recu-similar-btn,.recu-last-btn,.recu-cam-btn';
+      const hide=e=>{if(e&&e.style)e.style.setProperty('display','none','important');};
+      const norm=e=>(e&&e.textContent||'').replace(/\s+/g,' ').trim();
+      const labelText=e=>norm(e).replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
+      const labelRe=/^(?:comments?|recommended(?: recordings| videos)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|.+['\u2019]s (?:recordings|clips)|recordings|clips)$/i;
+      const isLabel=e=>!!e&&e.children.length<=3&&labelText(e).length<=80&&labelRe.test(labelText(e));
+      const player=document.querySelector('video');
+      const afterPlayer=e=>!player||!!(player.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const hasActions=e=>[...e.querySelectorAll('a,button')].some(x=>/^(favorite|bookmark|share|report|add to playlist)$/i.test(norm(x)));
+      const unsafe=e=>!e||e===document.body||e.matches('main,header,footer')||!!e.querySelector('video,iframe,h1')||!!e.querySelector(own)||hasActions(e);
+      const labels=[...document.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],li,div,span,p')]
+        .filter(e=>isLabel(e)&&afterPlayer(e)&&!e.closest('header,'+own));
+      const roots=labels.filter(e=>!labels.some(o=>o!==e&&o.contains(e)));
+      for(const label of roots){
+        const control=label.closest('a,button,[role="tab"],li');
+        // Tab panel named by the tab (aria-controls / data-* / #hash).
+        const refs=[];
+        [label,control].filter(Boolean).forEach(e=>{
+          ['aria-controls','data-target','data-tab','data-panel'].forEach(a=>{
+            const v=e.getAttribute&&e.getAttribute(a);if(v)refs.push(v.replace(/^#/,''));
+          });
+          const href=e.getAttribute&&e.getAttribute('href');
+          if(href&&href.charAt(0)==='#'&&href.length>1)refs.push(href.slice(1));
+        });
+        refs.forEach(id=>{const panelEl=document.getElementById(id);
+          if(panelEl&&afterPlayer(panelEl)&&!unsafe(panelEl))hide(panelEl);});
+        if(control){
+          hide(control);
+          // Whole tab bar when every tab in it is a below-video tab.
+          let bar=control.parentElement;
+          for(let i=0;bar&&i<2;i++,bar=bar.parentElement){
+            const texts=[...bar.querySelectorAll('a,button,[role="tab"],li')].map(labelText).filter(Boolean);
+            if(texts.length>=2&&texts.every(t=>labelRe.test(t))&&!unsafe(bar)){hide(bar);break;}
+          }
+        }
+        // Section container: climb while the ancestor is clearly a
+        // below-video section (video cards, comment box, several
+        // below-video labels, or just a wrapper around the label).
+        let el=label;
+        while(el.parentElement&&el.parentElement!==document.body){
+          const parent=el.parentElement;
+          if(unsafe(parent))break;
+          const links=parent.querySelectorAll('a[href*="/video/"]').length;
+          const kinds=new Set(roots.filter(r=>parent.contains(r))
+            .map(r=>labelText(r).toLowerCase().replace(/^.+['\u2019]s /,'')));
+          if(!links&&!parent.querySelector('textarea')&&kinds.size<2&&norm(parent)!==norm(label))break;
+          el=parent;
+        }
+        if(el!==label&&!unsafe(el)){hide(el);continue;}
+        // Heading and its content are siblings: hide the heading and
+        // following siblings up to the next below-video section.
+        hide(label);
+        let next=label.nextElementSibling,guard=0;
+        while(next&&guard++<16&&!next.matches('footer,header')&&!unsafe(next)){
+          const sibling=next;next=next.nextElementSibling;
+          if(isLabel(sibling)||[...sibling.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],div,span,p')].some(isLabel))break;
+          hide(sibling);
+        }
+      }
+      // Tab panels identifiable only by id/class (e.g. inactive tabs
+      // whose heading is not rendered). Containers only, never the
+      // player/title/actions/script UI (unsafe + own guards).
+      document.querySelectorAll('[id*="recordings" i],[class*="recordings" i],[id*="recommended" i],[class*="recommended" i],[id*="clips" i],[class*="clips" i],[id*="similar" i],[class*="similar" i],[id*="comments" i],[class*="comments" i]')
+        .forEach(e=>{
+          if(e.matches('a,button,li')||e.closest('header,'+own))return;
+          if(afterPlayer(e)&&!unsafe(e))hide(e);
+        });
     };
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
@@ -1930,7 +2007,7 @@
           if(more&&clicks<15&&Date.now()-lastClick>1200&&getComputedStyle(more).display!=='none'){clicks++;lastClick=Date.now();more.click();}
           sec.style.setProperty('display','none','important');
         }
-        clean();if(state==='idle')loadForList();
+        clean();hideBelowVideo();if(state==='idle')loadForList();
       }else if(state==='idle'){
         loadForList(); // count on the button before the first click
       }
