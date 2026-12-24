@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.87
+// @version      4.9.88
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.87';
+  const RT_VERSION='4.9.88';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1734,9 +1734,10 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const addName=(n,a)=>{if(!n||n.toLowerCase()===me)return;const k=n.toLowerCase(),old=accounts.get(k),thumb=a?thumbIn(a):'';
       if(!old){if(accounts.size<60)accounts.set(k,{name:n,thumb});}else if(!old.thumb&&thumb)old.thumb=thumb;};
     const addFrom=root=>{
-      root.querySelectorAll('a[href*="/video/"]').forEach(a=>addName(vidName(a),a));
+      const chrome=a=>a.closest&&a.closest('header,footer,nav,aside');
+      root.querySelectorAll('a[href*="/video/"]').forEach(a=>{if(!chrome(a))addName(vidName(a),a);});
       // Similar page/section may link performer pages, not videos.
-      root.querySelectorAll('a[href]').forEach(a=>{let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
+      root.querySelectorAll('a[href]').forEach(a=>{if(chrome(a))return;let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
         const m=p.match(/^\/performer\/([^/]+)(?:\/|$)/)||p.match(/^\/([^/]+)\/(?:likes|latest|views|bookmarked|videos|recordings)(?:\/|$)/);
         if(m&&!/^(performer|performers|search|login|similar|type|tag|tags)$/i.test(m[1]))addName(dec(m[1]),a);});
     };
@@ -1749,13 +1750,26 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
         const m=p.match(/^\/performer\/([^/]+)(?:\/|$)/);if(m)addName(dec(m[1]),a);});
     };
-    const addEmbedded=doc=>{try{doc.querySelectorAll('script:not([src])').forEach(sc=>{const t=(sc.textContent||'').slice(0,300000);
-      for(const m of t.matchAll(/\/(?:performer\/)?([A-Za-z0-9_.-]{2,40})\/video\//g))addName(dec(m[1]),null);});}catch(e){}};
-    const similarUrls=()=>{ // exact Similar/See-all link from page first, guessed routes only as fallback
+    // Similar accounts come ONLY from the Similar section or the dedicated
+    // /similar page. Never whole-page body, Recommended, her own recordings
+    // (likes) or embedded page data: anny_jones_ Similar is hanna_gh1 only,
+    // whole-page scraping filled the panel to the 60 cap with strangers.
+    const addSimilarDoc=(doc,url)=>{
+      const before=accounts.size;
+      const sec=sectionOf(doc);if(sec)addFrom(sec);
+      if(accounts.size===before)addAfterHeading(doc);
+      if(accounts.size!==before)return true;
+      let path='';try{path=new URL(url,location.origin).pathname;}catch(e){}
+      const head=[...doc.querySelectorAll('h1,h2,h3')].some(e=>/^\s*Similar(?:\s+to\b|\s+Recordings\b|\s+Performers\b|\s+Models\b|\s*$)/i.test(e.textContent||''));
+      if(/\/similar\/?$/.test(path)&&head){addFrom(doc.querySelector('main')||doc.body);return accounts.size!==before;}
+      return false;
+    };
+    const similarUrls=()=>{ // exact Similar link first; generic See-all of other sections excluded
       const urls=[],seen=new Set();const push=u=>{try{const abs=new URL(u,location.origin).href;if(!seen.has(abs)){seen.add(abs);urls.push(abs);}}catch(e){}};
       document.querySelectorAll('a[href]').forEach(a=>{const href=a.getAttribute('href')||'',txt=(a.textContent||'').trim();
-        if(/similar/i.test(href)||/^\W*(similar|see all|show more)\b/i.test(txt))push(href);});
-      push(location.href);push(location.origin+'/performer/'+encodeURIComponent(current)+'/likes');push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
+        let path='';try{path=new URL(href,location.origin).pathname;}catch(e){return;}
+        if(/\/similar\/?$/.test(path)||/^\W*similar\b/i.test(txt))push(href);});
+      push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
       push(location.origin+'/'+encodeURIComponent(current)+'/similar');
       return urls.slice(0,6);
     };
@@ -1774,21 +1788,6 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       catch(e){return await gmDoc();} // page fetch blocked (sneakypear retry kept failing): GM path
       finally{clearTimeout(tm);}
     };
-    // "See all" / "Show more" that are real links: read those pages too.
-    const followLinks=async sec=>{
-      for(const a of sec.querySelectorAll('a[href]')){
-        if(!/^\W*(see all|show more)\b/i.test((a.textContent||'').trim()))continue;
-        const raw=a.getAttribute('href');if(!raw||/^(#|javascript:)/i.test(raw))continue;
-        let u;try{u=new URL(raw,location.origin);}catch(e){continue;}
-        if(u.origin!==location.origin||fetched.has(u.href)||fetched.size>=10)continue;
-        fetched.add(u.href);
-        try{const doc=await getDoc(u.href);const s2=sectionOf(doc);
-          addFrom(s2||doc.querySelector('main')||doc.body);
-          if(s2)await followLinks(s2);
-        }catch(e){}
-      }
-    };
-
     const btns=()=>document.querySelectorAll('.recu-similar-btn');
     const label=()=>{
       const suffix=(state==='loading'||(autoShow&&state==='idle'))?' …':state==='ready'&&accounts.size?' '+accounts.size:'';
@@ -1858,7 +1857,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       if(now-lastRender>=1200){lastRender=now;render();return;}
       if(!renderTimer)renderTimer=setTimeout(()=>{renderTimer=0;lastRender=Date.now();render();},1200-(now-lastRender));
     };
-    const cacheKey='rt-similar:'+me;
+    const cacheKey='rt-similar2:'+me; // v4.9.88: old cache may hold whole-page strangers
     const cacheLoad=()=>{try{const c=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
       if(c&&Date.now()-c.t<600000&&Array.isArray(c.items)){c.items.slice(0,60).forEach(x=>accounts.set(x.name.toLowerCase(),x));return accounts.size>0;}}catch(e){}return false;};
     const cacheSave=()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),items:[...accounts.values()].slice(0,60)}));}catch(e){}};
@@ -1883,7 +1882,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
             }
             if(dialogVisible())break;
             const before=accounts.size;
-            const doc=await getDoc(url);addFrom(doc.body);if(accounts.size===before)addAfterHeading(doc);if(accounts.size===before)addEmbedded(doc);
+            const doc=await getDoc(url);addSimilarDoc(doc,url); // Similar section/dedicated page only, never whole body
             renderThrottled();cacheSave();
             if(accounts.size>=60)break;
             if(page===0&&accounts.size===before)break; // wrong/blocked route: try next Similar URL
