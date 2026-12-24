@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.30
+// @version      4.9.31
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.30';
+  const RT_VERSION='4.9.31';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1992,20 +1992,22 @@
                 const ctx=c.getContext('2d');ctx.drawImage(img,0,0,W,H);
                 const d=ctx.getImageData(0,0,W,H).data;
                 const stats=(x0,y0,x1,y1)=>{
-                  let n=0,sum=0,sum2=0,detail=0,dn=0,detailV=0,dvn=0,edges=0,dark=0,white=0,skin=0;
+                  let n=0,sum=0,sum2=0,detail=0,dn=0,detailV=0,dvn=0,edges=0,dark=0,white=0,skin=0,orange=0;const buckets=new Map();
                   const hues=new Set();
                   for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
                     const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2],lum=(r+g+b)/3;
                     n++;sum+=lum;sum2+=lum*lum;
                     if(lum<28)dark++; if(r>238&&g>238&&b>238)white++;
                     if(r>95&&g>40&&b>20&&r>g&&r>b&&r-b>15&&r-b<120)skin++;
+                    if(r>180&&g>55&&g<185&&b<95&&r-g>55&&g-b>35)orange++;
+                    const bk=((r>>5)<<6)|((g>>5)<<3)|(b>>5);buckets.set(bk,(buckets.get(bk)||0)+1);
                     const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
                     if(mx-mn>28)hues.add(((r===mx?(g-b)/(mx-mn):g===mx?2+(b-r)/(mx-mn):4+(r-g)/(mx-mn))+6)%6*2|0);
                     if(x+2<x1){const j=(y*W+x+2)*4,df=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);detail+=df;dn++;if(df>18)edges++;}
                     if(y+2<y1){const j=((y+2)*W+x)*4,df=Math.abs(lum-(d[j]+d[j+1]+d[j+2])/3);detailV+=df;dvn++;if(df>18)edges++;}
                   }
                   const avg=sum/n,sd=Math.sqrt(Math.max(0,sum2/n-avg*avg));
-                  return {avg,sd,detail:dn?detail/dn:0,detailV:dvn?detailV/dvn:0,edge:edges/Math.max(1,dn+dvn),hues:hues.size,dark:dark/n,white:white/n,skin:skin/n};
+                  return {avg,sd,detail:dn?detail/dn:0,detailV:dvn?detailV/dvn:0,edge:edges/Math.max(1,dn+dvn),hues:hues.size,dark:dark/n,white:white/n,skin:skin/n,orange:orange/n,dom:Math.max(...buckets.values())/n};
                 };
                 // Hard rejects: the old score let sd/detail outweigh every
                 // penalty, so blank gradients (sd from the gradient itself),
@@ -2013,9 +2015,10 @@
                 // wide close crops (skin up to 55%) all passed score>10.
                 const scoreTile=(t,col,row,extra)=>{
                   if(t.avg<30||t.avg>222||t.dark>0.5||t.white>0.45)return -1;
+                  if(t.orange>0.22||(t.dom>0.5&&t.hues<=4))return -1; // orange logo / flat placeholder (orange counted as skin before)
                   if(t.detail<7||t.detailV<7||t.edge<0.045||t.hues<3)return -1; // blank/flat gradient
-                  if(t.skin<0.03)return -1; // empty room: no person
-                  if(t.skin>0.38||(extra&&extra.skinCentre>0.55))return -1; // too-close crop
+                  if(t.skin<0.05||(extra&&extra.skinCentre<0.015))return -1; // empty room: wood/furniture skin only, nobody centre
+                  if(t.skin>0.3||(extra&&extra.skinCentre>0.42))return -1; // wide too-close crop
                   if(extra&&(extra.side>0.55||extra.topBot>0.55))return -1; // black bars
                   let sc=Math.min(t.detail,26)*2+Math.min(t.detailV,26)+Math.min(t.sd,55)*0.6-Math.abs(t.avg-115)*0.12-t.dark*35-t.white*35;
                   sc+=t.skin>=0.06&&t.skin<=0.3?18:-Math.abs(t.skin-0.16)*45;
@@ -2032,7 +2035,7 @@
                 };
                 if(img.naturalWidth<640||img.naturalHeight/img.naturalWidth>0.85){
                   const t=stats(0,0,W,H),sc=scoreTile(t,1,1,extraOf(0,0,W,H));
-                  return {single:true,score:sc,quality:sc>35};
+                  return {single:true,score:sc,quality:sc>35,logo:t.orange>0.22||(t.dom>0.55&&t.hues<=3)};
                 }
                 let best=null;
                 for(let row=0;row<4;row++)for(let col=0;col<4;col++){
@@ -2040,7 +2043,8 @@
                   const sc=scoreTile(stats(x0,y0,x1,y1),col,row,extraOf(x0,y0,x1,y1));
                   if(!best||sc>best.score)best={col,row,score:sc};
                 }
-                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>35};
+                const sheet=stats(0,0,W,H);
+                return {single:false,col:best.col,row:best.row,score:best.score,quality:best.score>35,logo:sheet.orange>0.18};
               }catch(e){return null;} // tainted: caller fetches bytes, never auto-accepts
             };
             const loadCardImg=(src,cors)=>new Promise((resolve)=>{
@@ -2068,25 +2072,46 @@
                   onerror:()=>resolve(null),ontimeout:()=>resolve(null)});
               }catch(e){resolve(null);}
             });
-            let loaded=false,fallback=null;
-            for(const src of candidates){
+            let loaded=false,fallback=null,fallbackSingle=null;
+            const trySrc=async(src)=>{
               let img=await loadCardImg(src,true);
               let pick=img?analyzeCardImg(img):null;
               if(!pick){const bimg=await loadCardBytes(src);if(bimg){img=bimg;pick=analyzeCardImg(img);}}
               if(!img){img=await loadCardImg(src,false);pick=img?analyzeCardImg(img):null;}
-              if(!img)continue;
-              // Unanalyzable (tainted) is never quality: it may only serve as
-              // last-resort fallback after every scored candidate failed.
+              if(!img)return null;
               if(!pick)pick=img.naturalWidth<640?{single:true,score:-2,quality:false}:{single:false,col:1,row:1,score:-2,quality:false};
               const show=()=>{
                 if(pick.single){img.classList.add('rt-single');img.style.objectPosition='center 30%';}
                 else{img.style.left=(-pick.col*100)+'%';img.style.top=(-pick.row*100)+'%';}
                 box.textContent='';box.appendChild(img);
               };
-              if(pick.quality){show();loaded=true;break;}
-              if(!fallback||pick.score>fallback.score)fallback={score:pick.score,show};
+              return {pick,show};
+            };
+            for(const src of candidates){
+              const got=await trySrc(src);
+              if(!got||got.pick.logo)continue; // logo/placeholder never shown, next candidate (profile)
+              if(got.pick.quality){got.show();loaded=true;break;}
+              // Hard-rejected sheets (logo/empty-room/close, score -1) and
+              // unanalyzable ones (-2) are never fallback: that fallback is
+              // what put 15 orange-logo and empty-room cards on screen.
+              if(got.pick.single){if(!fallbackSingle)fallbackSingle=got;}
+              else if(got.pick.score>0&&(!fallback||got.pick.score>fallback.pick.score))fallback=got;
             }
-            if(!loaded&&fallback){fallback.show();loaded=true;}
+            if(!loaded){
+              // Transition to profile: live/profile image by name when every
+              // recording sheet was rejected and no single candidate existed.
+              if(!fallbackSingle){
+                for(const v of nameVariants(name,href)){
+                  for(const u of ['https://thumb.live.mmcdn.com/ri/','https://thumb.live.mmcdn.com/riw/']){
+                    const got=await trySrc(u+encodeURIComponent(v)+'.jpg');
+                    if(got&&got.pick.single&&!got.pick.logo){fallbackSingle=got;break;}
+                  }
+                  if(fallbackSingle)break;
+                }
+              }
+              const last=fallbackSingle||fallback;
+              if(last){last.show();loaded=true;}
+            }
             if (!loaded) throw new Error('all thumb candidates failed');
             card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++;
           } catch (e) {
