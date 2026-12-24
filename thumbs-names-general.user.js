@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.73
+// @version      4.9.74
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.73';
+  const RT_VERSION='4.9.74';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -494,7 +494,7 @@
     };
     function makeBtn(cls,html,title,action,iconOnly){
       const b=document.createElement('button');b.type='button';b.className=cls;b.innerHTML=html;b.title=title;b.setAttribute('aria-label',title);
-      const palette={'recu-cam-btn':['#2dd4bf','#0d9488','#5eead4'],'recu-down-btn':['#4ade80','#16a34a','#86efac'],'recu-similar-btn':['#a78bfa','#7c3aed','#c4b5fd'],'recu-last-btn':['#60a5fa','#2563eb','#93c5fd']}[cls]||['#2dd4bf','#0d9488','#5eead4'];
+      const palette={'recu-cam-btn':['#2dcdff','#00a0d2','#7ddcff'],'recu-down-btn':['#87d755','#5aaa28','#b7e986'],'recu-similar-btn':['#b45fd6','#a046c8','#d8a6ec'],'recu-last-btn':['#55b6ff','#1e96f0','#9bd7ff']}[cls]||['#2dcdff','#00a0d2','#7ddcff'];
       b.style.cssText='position:static;display:inline-flex;align-items:center;justify-content:center;gap:7px;'
         +(iconOnly?'width:44px;height:44px;padding:0;':'padding:9px 16px;')
         +'border:1px solid '+palette[2]+';border-radius:999px;background:linear-gradient(180deg,'+palette[0]+','+palette[1]+');color:#fff;font:700 13px system-ui;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);pointer-events:auto;touch-action:manipulation;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.35)';
