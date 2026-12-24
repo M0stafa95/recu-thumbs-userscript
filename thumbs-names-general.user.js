@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.44
+// @version      4.9.45
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.44';
+  const RT_VERSION='4.9.45';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1962,7 +1962,6 @@
     const hideBelowVideo=()=>{
       if(!isVideo||!document.body)return;
       const own='#rt-similar,#recu-panel,#rt-collect-all,#rt-suggest,[id^="recu-actions"],.recu-down-btn,.recu-similar-btn,.recu-last-btn,.recu-cam-btn';
-      const hide=e=>{if(e&&e.style)e.style.setProperty('display','none','important');};
       const norm=e=>(e&&e.textContent||'').replace(/\s+/g,' ').trim();
       const labelText=e=>norm(e).replace(/\s*(see all|show more|show all|view all)\s*$/i,'').replace(/\s*[\[(]?\d+[\])]?\s*$/,'').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,'').trim();
       const labelRe=/^(?:comments?|recommended(?: recordings| videos| for you)?|similar(?: recordings| videos)?|related(?: recordings| videos)?|more (?:recordings|videos)(?: from .+)?|more from .+|.+['\u2019]s (?:recordings|clips|videos|playlists)|recordings|clips|videos|playing now|live now|playlists?(?: with this video)?|up next|watch next|you may also like)$/i;
@@ -1974,8 +1973,33 @@
       const playerFrame=mainPlayer?null:[...document.querySelectorAll('iframe')]
         .sort((a,b)=>area(b)-area(a))[0]||null;
       const anchor=mainPlayer||playerFrame;
-      const afterPlayer=e=>!anchor||!!(anchor.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
       const hasActions=e=>[...e.querySelectorAll('a,button')].some(x=>/^(favorite|bookmark|share|report|add to playlist)$/i.test(norm(x)));
+      // HARD GUARD (4.9.45, after 4.9.44 blanked the page): never run
+      // cleanup on a partial DOM. Without a laid-out player (height
+      // and width > 0) and the title/actions row present, afterPlayer
+      // cannot be trusted and a climb can hide an ancestor that the
+      // parser later fills with the whole page. The 700ms interval
+      // retries until the page is really there; a visible remnant
+      // for a few hundred ms beats a black page.
+      if(!anchor)return;
+      const anchorRect=anchor.getBoundingClientRect();
+      if(anchorRect.height<=0||anchorRect.width<=0)return;
+      if(!document.querySelector('h1')&&!hasActions(document.body))return;
+      const afterPlayer=e=>!!(anchor.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING);
+      // Spatial guard: only elements at/below the player's bottom
+      // edge (height-0 inactive tab panels allowed) may hide.
+      const belowPlayer=e=>{const r=e.getBoundingClientRect();
+        return r.height===0||r.top>=anchorRect.bottom-8;};
+      // Central hide guard: whatever a pass concluded, never hide
+      // the page skeleton or anything containing the player, title,
+      // header/footer/nav or this script's own UI.
+      const hide=e=>{
+        if(!e||!e.style||e===document.body||e===document.documentElement)return;
+        if(e.matches('main,header,footer,nav'))return;
+        if(e.contains(anchor))return;
+        if(e.querySelector&&e.querySelector('h1,header,footer,nav,'+own))return;
+        e.style.setProperty('display','none','important');
+      };
       // Sign in / Create account (header, logged out) must never be
       // hidden by cleanup; logged in, the site replaces them with the
       // account menu itself. Only header-zone containers are protected
@@ -1983,7 +2007,7 @@
       const hasAuth=e=>[...e.querySelectorAll('a,button')].some(x=>{
         const h=x.getAttribute&&x.getAttribute('href')||'';
         return /\/account\/(signin|signup)/i.test(h)||/^(sign in|create account)$/i.test(norm(x));});
-      const anchorTop=anchor?anchor.getBoundingClientRect().top:0;
+      const anchorTop=anchorRect.top;
       const authZone=e=>hasAuth(e)&&e.getBoundingClientRect().top<anchorTop+4;
       // Only the MAIN player (not card-preview videos), the player frame,
       // the h1 title, site actions, header/footer/nav or this script's
@@ -2007,14 +2031,14 @@
         for(let i=0;i<4&&el.parentElement&&el.parentElement!==document.body;i++){
           const parent=el.parentElement;
           if(parent.matches('header,nav,footer,main')||hasAuth(parent)
-            ||parent.querySelector('input,nav')||hasActions(parent))break;
-          if(norm(parent).length>160)break;
+            ||parent.querySelector('input,nav,h1')||hasActions(parent))break;
+          if(norm(parent).length>160||parent.getBoundingClientRect().height>200)break;
           el=parent;
         }
         if(!hasAuth(el))hide(el);
       });
       const labels=[...document.querySelectorAll('h1,h2,h3,h4,h5,a,button,[role="tab"],li,div,span,p')]
-        .filter(e=>isLabel(e)&&afterPlayer(e)&&!e.closest('header,'+own));
+        .filter(e=>isLabel(e)&&afterPlayer(e)&&belowPlayer(e)&&!e.closest('header,'+own));
       const roots=labels.filter(e=>!labels.some(o=>o!==e&&o.contains(e)));
       for(const label of roots){
         const control=label.closest('a,button,[role="tab"],li');
@@ -2067,7 +2091,7 @@
       document.querySelectorAll('[id*="recordings" i],[class*="recordings" i],[id*="recommended" i],[class*="recommended" i],[id*="clips" i],[class*="clips" i],[id*="similar" i],[class*="similar" i],[id*="comments" i],[class*="comments" i],[id*="playlist" i],[class*="playlist" i],[id*="playing" i],[class*="playing" i],[id*="related" i],[class*="related" i]')
         .forEach(e=>{
           if(e.matches('a,button,li')||e.closest('header,'+own))return;
-          if(afterPlayer(e)&&!unsafe(e))hide(e);
+          if(afterPlayer(e)&&belowPlayer(e)&&!unsafe(e))hide(e);
         });
       // Card rows/carousels whose heading was hidden but whose cards
       // stayed (heading and row are separate branches): hide the
@@ -2087,7 +2111,7 @@
         }
       });
       const rows=[...byAncestor.entries()]
-        .filter(([el,set])=>set.size>=2&&afterPlayer(el)&&!unsafe(el)&&!el.querySelector('header,footer,nav'))
+        .filter(([el,set])=>set.size>=2&&afterPlayer(el)&&belowPlayer(el)&&!unsafe(el)&&!el.querySelector('header,footer,nav'))
         .map(([el])=>el);
       rows.filter(el=>!rows.some(o=>o!==el&&o.contains(el))).forEach(hide);
       // Per-card fallback: even if a row container is unsafe (site
@@ -2096,7 +2120,7 @@
       // row can stay visible. The current video's own link is kept.
       const currentId=(location.pathname.match(/\/video\/([^/]+)/)||[])[1]||'';
       document.querySelectorAll('a[href*="/video/"],a[href*="/playlist/"]').forEach(a=>{
-        if(!afterPlayer(a)||a.closest('header,footer,'+own))return;
+        if(!afterPlayer(a)||!belowPlayer(a)||a.closest('header,footer,'+own))return;
         if(mainPlayer&&a.contains(mainPlayer))return;
         if(currentId&&(a.getAttribute('href')||'').includes('/video/'+currentId)
           &&!(anchor&&a.getBoundingClientRect().top>=anchor.getBoundingClientRect().bottom-8))return;
@@ -2141,7 +2165,7 @@
       // behind by the hidden sections. Player controls (inside or
       // beside the player element) and script UI are never touched.
       document.querySelectorAll('a,button,div,span,[role="button"]').forEach(e=>{
-        if(!afterPlayer(e)||e.closest('header,footer,'+own))return;
+        if(!afterPlayer(e)||!belowPlayer(e)||e.closest('header,footer,'+own))return;
         if(e.querySelector('a[href*="/video/"]'))return;
         if(mainPlayer&&e.contains(mainPlayer))return;
         const t=norm(e);
@@ -2240,7 +2264,10 @@
           for(let i=0;i<8&&el.parentElement&&el.parentElement!==document.body;i++){
             const parent=el.parentElement;
             if(unsafe(parent)||parent.querySelector('h1,header,footer,nav'))break;
-            if(parent.getBoundingClientRect().top<actionsBottom-4)break;
+            const pr=parent.getBoundingClientRect();
+            if(pr.top<actionsBottom-4||pr.height>4000)break;
+            if(norm(parent).length>20000)break;
+            if(parent.querySelectorAll('a[href*="/video/"],a[href*="/playlist/"],a[href*="/performer/"]').length>60)break;
             el=parent;
           }
           if(el!==a||r.top>=actionsBottom-4)sweepRoots.add(el);
@@ -2283,6 +2310,7 @@
     // Performer page: hide the "<name>'s Clips" section entirely
     // (heading, clip cards and its See all). Download panel untouched.
     const hideClips=()=>{
+      if(document.readyState==='loading')return;
       document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p').forEach(h=>{
         if(h.children.length>2)return;
         const t=(h.textContent||'').replace(/\s+/g,' ').trim();
@@ -2291,7 +2319,7 @@
         while(el.parentElement&&el.parentElement!==document.body){
           const p=el.parentElement;
           if(p.matches('main,header,nav,footer'))break;
-          if(p.querySelector('video,iframe'))break;
+          if(p.querySelector('video,iframe,h1,header,nav,footer,input'))break;
           if(p.querySelectorAll('a[href*="/video/"]').length>8)break;
           const heads=[...p.querySelectorAll('h1,h2,h3,h4,h5')].filter(x=>!/['\u2019]s Clips$/i.test((x.textContent||'').trim()));
           if(heads.length)break;
@@ -2312,6 +2340,10 @@
     };
     const tick=()=>{
       if(!document.body)return;
+      // 4.9.45: no cleanup while the parser is still building the
+      // page (4.9.44's immediate tick hid ancestors that later
+      // contained the whole page -> black screen). Interval retries.
+      if(document.readyState==='loading')return;
       hideClips();
       if(isVideo){
         const sec=sectionOf(document);
@@ -2329,7 +2361,6 @@
       }
       render();
     };
-    tick();
     setInterval(tick,700);
   })();
 
