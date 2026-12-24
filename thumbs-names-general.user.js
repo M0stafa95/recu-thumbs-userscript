@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.58
+// @version      4.9.59
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.58';
+  const RT_VERSION='4.9.59';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -174,6 +174,13 @@
         const total=[...txt.matchAll(/#EXTINF:([0-9.]+)/g)].reduce((a,m)=>a+ +m[1],0);
         const sampled=await sampleSegs(lines,u,total>0?total:durSec);
         if(!sampled)diag.sampleFailed++;return sampled?{bytes:sampled,master:false,source:'direct',label:'',bw:0}:null;};
+      // App local estimate service: playlist discovery can fail
+      // entirely in-browser (protection/CORS), leaving only the
+      // menu's low-quality size. The app resolves the playlist the
+      // exact engine way and returns numbers only. Asked in
+      // parallel; preferred over direct-low/menu, never over a
+      // master the panel found itself. Timeout keeps the menu.
+      const appEstimate=()=>new Promise(res=>{if(!gm)return res(null);try{gm({method:'GET',url:'http://127.0.0.1:50708/estimate?url='+encodeURIComponent(location.href),headers:{'X-RecuDown-Panel':'1'},timeout:25000,onload:r=>{try{const j=JSON.parse(r.responseText||'null');res(j&&j.ok&&j.bytes?{bytes:+j.bytes,master:true,source:'app',label:'',bw:+j.bandwidth||0}:null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}});
       const finish=r=>{try{console.info('[RecuDown size]',r?r.source:'none',r&&r.label||'',r&&r.bw?Math.round(r.bw/10000)/100+'Mbps':'',r?r.bytes:0,JSON.stringify(diag));}catch(e){}return r;};
       try{
         // Playlist (average/sampled) first: the menu scan reads the whole
@@ -186,6 +193,7 @@
         // engine quality), and only fall back to a direct variant after
         // waiting for a master to appear.
         const tried=new Map();let bestDirect=null;
+        const appPromise=appEstimate();
         for(let attempt=0;attempt<14;attempt++){
           let bestMaster=null;
           for(const u of discover().slice(0,16)){
@@ -195,10 +203,16 @@
             else if(!bestDirect||r.bytes>bestDirect.bytes)bestDirect=r;
           }
           if(bestMaster)return finish(bestMaster);
-          if(bestDirect&&attempt>=11)return finish(bestDirect);
-          if(attempt>=11){const m2=menuSize();if(m2&&!bestDirect)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});}
+          if(attempt>=11){
+            const fromApp=await appPromise;
+            if(fromApp)return finish(fromApp);
+            if(bestDirect)return finish(bestDirect);
+            const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});
+          }
           await new Promise(r=>setTimeout(r,700));
         }
+        const fromApp=await appPromise;
+        if(fromApp)return finish(fromApp);
         if(bestDirect)return finish(bestDirect);
         const m2=menuSize();if(m2)return finish({bytes:m2,master:false,source:'menu',label:'',bw:0});
       }catch(e){}
