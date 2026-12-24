@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.72
+// @version      4.9.73
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.72';
+  const RT_VERSION='4.9.73';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -494,9 +494,10 @@
     };
     function makeBtn(cls,html,title,action,iconOnly){
       const b=document.createElement('button');b.type='button';b.className=cls;b.innerHTML=html;b.title=title;b.setAttribute('aria-label',title);
+      const palette={'recu-cam-btn':['#2dd4bf','#0d9488','#5eead4'],'recu-down-btn':['#4ade80','#16a34a','#86efac'],'recu-similar-btn':['#a78bfa','#7c3aed','#c4b5fd'],'recu-last-btn':['#60a5fa','#2563eb','#93c5fd']}[cls]||['#2dd4bf','#0d9488','#5eead4'];
       b.style.cssText='position:static;display:inline-flex;align-items:center;justify-content:center;gap:7px;'
         +(iconOnly?'width:44px;height:44px;padding:0;':'padding:9px 16px;')
-        +'border:1px solid #ffb066;border-radius:999px;background:linear-gradient(180deg,#ffa63d,#ff7a00);color:#241100;font:700 13px system-ui;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);pointer-events:auto;touch-action:manipulation;user-select:none';
+        +'border:1px solid '+palette[2]+';border-radius:999px;background:linear-gradient(180deg,'+palette[0]+','+palette[1]+');color:#fff;font:700 13px system-ui;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.45);pointer-events:auto;touch-action:manipulation;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.35)';
       let lastFire=0;
       const fire=e=>{e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();const now=Date.now();if(now-lastFire<600)return;lastFire=now;action(b,e);};
       b.addEventListener('pointerdown',fire,true);
@@ -523,39 +524,34 @@
     // observer once the buttons are stable. Scroll/resize only reposition
     // the camera button (or rebuild once if the site removed our UI).
     let cachedAnchor=null,lastEnsure=0,ensureTimer=0,stableChecks=0,actionsObserver=null;
-    // Camera/download are VIEWPORT-FIXED: their screen coordinates are
-    // captured once from the video corners and never move on scroll.
-    // Scrolling only shows/hides each button while its spot is still
-    // over the video area. Resize recaptures (layout changed).
-    let fixedBtnPos=null,fixedAnchor=null;
+    // Camera/download anchor INSIDE the player top corners: recomputed
+    // from the player rect on every scroll/resize frame (never captured
+    // once at a scrolled position, which left them at the player bottom).
+    // Visible immediately at page top; hidden when the player top spot
+    // leaves the viewport. Anchor re-evaluated so a late <video> wins
+    // over an early poster/grid image.
     function positionCamera(){
       const top=document.getElementById('recu-actions-top');
       if(!top)return false;
-      if(!cachedAnchor||!cachedAnchor.isConnected||cachedAnchor.getBoundingClientRect().width<=0)cachedAnchor=anchorEl();
+      const fresh=anchorEl();
+      if(fresh&&(fresh.tagName==='VIDEO'||!cachedAnchor||!cachedAnchor.isConnected||cachedAnchor.tagName!=='VIDEO'))cachedAnchor=fresh;
       if(!cachedAnchor)return false;
-      if(fixedAnchor!==cachedAnchor){fixedAnchor=cachedAnchor;fixedBtnPos=null;}
       const cam=top.querySelector('.recu-cam-btn'),down=top.querySelector('.recu-down-btn');
       if(!cam||!down)return false;
       const r=cachedAnchor.getBoundingClientRect();
-      if(!fixedBtnPos){
-        const vx0=Math.max(r.left,0),vx1=Math.min(r.right,innerWidth);
-        const vy0=Math.max(r.top,0),vy1=Math.min(r.bottom,innerHeight);
-        if(vx1-vx0<160||vy1-vy0<90||r.top<0||r.left<0){cam.style.visibility='hidden';down.style.visibility='hidden';return true;} // capture only with video top-left in view
-        fixedBtnPos={camLeft:vx0+12,downRight:Math.max(8,innerWidth-vx1+12),top:vy0+12};
-        cam.style.left=fixedBtnPos.camLeft+'px';cam.style.top=fixedBtnPos.top+'px';
-        down.style.left='auto';down.style.right=fixedBtnPos.downRight+'px';down.style.top=fixedBtnPos.top+'px';
-      }
-      const overVideo=(cx,cy)=>cx>=r.left&&cx<=r.right&&cy>=r.top&&cy<=r.bottom&&cx>=0&&cx<=innerWidth&&cy>=0&&cy<=innerHeight;
-      cam.style.visibility=overVideo(fixedBtnPos.camLeft+22,fixedBtnPos.top+22)?'':'hidden';
-      const downCx=innerWidth-fixedBtnPos.downRight-22;
-      let downShow=overVideo(downCx,fixedBtnPos.top+22)&&!document.getElementById('recu-panel');
+      const btnTop=r.top+12, camLeft=r.left+12, downCx=r.right-12-22;
+      cam.style.left=camLeft+'px';cam.style.top=btnTop+'px';
+      down.style.left='auto';down.style.right=Math.max(8,innerWidth-r.right+12)+'px';down.style.top=btnTop+'px';
+      const spotVisible=r.width>=160&&r.height>=90&&btnTop>=0&&btnTop+44<=innerHeight&&camLeft>=0&&r.right<=innerWidth+44;
+      cam.style.visibility=spotVisible?'':'hidden';
+      let downShow=spotVisible&&!document.getElementById('recu-panel');
       if(downShow){ // never over the Similar panel: hide, do not move
         const sim=document.getElementById('rt-similar');
         const sr=sim&&sim.style.display!=='none'&&getComputedStyle(sim).display!=='none'?sim.getBoundingClientRect():null;
-        if(sr&&sr.width>0&&downCx+22>sr.left&&downCx-22<sr.right&&fixedBtnPos.top+44>sr.top&&fixedBtnPos.top<sr.bottom)downShow=false;
+        if(sr&&sr.width>0&&downCx+22>sr.left&&downCx-22<sr.right&&btnTop+44>sr.top&&btnTop<sr.bottom)downShow=false;
       }
       down.style.visibility=downShow?'':'hidden';
-      return true;
+      return spotVisible;
     }
     function ensure(force){
       if(!document.body||document.hidden)return;
@@ -605,7 +601,7 @@
       });
     };
     window.addEventListener('scroll',schedulePosition,{passive:true});
-    window.addEventListener('resize',()=>{fixedBtnPos=null;schedulePosition();},{passive:true});
+    window.addEventListener('resize',schedulePosition,{passive:true});
     window.addEventListener('rt-similar-layout',schedulePosition); // re-anchor download when Similar opens/closes
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)ensure(true);});
     let mutationTimer=0;
@@ -621,7 +617,8 @@
       mutationTimer=setTimeout(()=>ensure(false),1000);
     });
     actionsObserver.observe(document.documentElement,{childList:true,subtree:true});
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>ensure(true),{once:true});else ensure(true);
+    const bootEnsure=()=>{ensure(true);[400,1200,2500].forEach(ms=>setTimeout(()=>{if(isVideo()&&!positionCamera())ensure(true);},ms));};
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bootEnsure,{once:true});else bootEnsure();
   })();
 
   // Similar accounts panel only. No hiding of site sections.
@@ -703,7 +700,7 @@
       const stack=document.getElementById(isVideo?'recu-actions-top':'recu-actions-bottom');
       if(false){}else{
         const h=stack?stack.getBoundingClientRect().height:120;
-        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='min(260px,calc(100vw - 48px))';
+        panel.style.right='24px';panel.style.bottom=h+34+'px';panel.style.width='min(210px,calc(100vw - 48px))';
         panel.style.maxHeight=Math.max(150,innerHeight-h-60)+'px';
       }
     };
@@ -725,7 +722,7 @@
       panel.textContent='';
       if(!accounts.size){panel.textContent=state==='loading'?'بيحمّل…':'ما لقيتش قسم Similar.';return;}
       const grid=document.createElement('div');
-      grid.style.cssText='display:grid;grid-template-columns:1fr;gap:10px'; // one Similar card per row
+      grid.style.cssText='display:grid;grid-template-columns:1fr;gap:8px'; // one Similar card per row
       panel.appendChild(grid);
       for(const {name,thumb} of accounts.values()){
         const a=document.createElement('a');a.href=location.origin+'/performer/'+encodeURIComponent(name)+'/likes';a.title=name;
@@ -738,7 +735,7 @@
           im.onerror=()=>w.remove();im.src=thumb;w.appendChild(im);a.appendChild(w);
         }
         const s=document.createElement('span');s.textContent=name;
-        s.style.cssText='display:block;font-size:13px;font-weight:600;line-height:1.35;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        s.style.cssText='display:block;font-size:12px;font-weight:600;line-height:1.35;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
         a.appendChild(s);grid.appendChild(a);
       }
     };
