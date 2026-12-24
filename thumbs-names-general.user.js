@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.31
+// @version      4.9.32
 // @description  Generally: thumbnail grid with names (one image (most-viewed recording), 4 per row) PLUS female+couple filter, sharing one profile fetch and one cache. Replaces both separate scripts: update Thumbs with this file and disable 'Female + Couple Only (General)'.
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.31';
+  const RT_VERSION='4.9.32';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -1788,6 +1788,7 @@
       .rt-card img{position:absolute;inset:0;width:400%;height:400%;max-width:none;
         object-fit:cover;object-position:0 0;display:block}
       .rt-card img.rt-single{width:100%;height:100%}
+      .rt-card .rt-thumb.rt-empty{background:#000;color:#d6d6d6;font:600 16px system-ui,sans-serif}
       .rt-name-bar,.rt-card .rt-name{display:block;color:#ff8c00;text-align:center;
         padding:14px 8px;font:17px system-ui,sans-serif;background:#000;
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1978,7 +1979,7 @@
             const info = await getInfo(name, href, round > 0);
             if (gen !== generation) return;
             card.dataset.sex = info.sex || 'unknown';
-            if (info.noRecordings) { box.textContent = 'no recordings'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
+            if (info.noRecordings) { box.classList.add('rt-empty'); box.textContent = 'الحساب فاضي'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); ok++; update(); continue; }
             const candidates = (info.thumbs && info.thumbs.length ? info.thumbs : [info.thumb]).filter(Boolean);
             // Representative single tile: score all 16 sheet tiles and show
             // the best one (person present, detailed, mid-bright), rejecting
@@ -2119,7 +2120,7 @@
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
             if (round < 2) { box.textContent = 'retry…'; retry.push({ name, href }); }
-            else { box.textContent = 'no thumb'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
+            else { box.classList.add('rt-empty'); box.textContent = 'الحساب فاضي'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
           }
           update();
         }
@@ -2140,7 +2141,7 @@
     setTimeout(()=>{ if(gen!==generation)return; for(const card of cards.values()){
       if(card.dataset.thumb==='loading'){ card.dataset.thumb='done'; card.classList.remove('fc-checking');
         if(card.dataset.sex==='pending')card.dataset.sex='unknown';
-        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent))b.textContent='no thumb'; } }
+        const b=card.querySelector('.rt-thumb'); if(b&&/loading|retry/.test(b.textContent)){b.classList.add('rt-empty');b.textContent='الحساب فاضي';} } }
       if(window.__rtScheduleCounter)window.__rtScheduleCounter(); },20000);
     return true;
   }
