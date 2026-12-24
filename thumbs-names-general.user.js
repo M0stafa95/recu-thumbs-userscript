@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.71
+// @version      4.9.72
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.71';
+  const RT_VERSION='4.9.72';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -523,38 +523,38 @@
     // observer once the buttons are stable. Scroll/resize only reposition
     // the camera button (or rebuild once if the site removed our UI).
     let cachedAnchor=null,lastEnsure=0,ensureTimer=0,stableChecks=0,actionsObserver=null;
+    // Camera/download are VIEWPORT-FIXED: their screen coordinates are
+    // captured once from the video corners and never move on scroll.
+    // Scrolling only shows/hides each button while its spot is still
+    // over the video area. Resize recaptures (layout changed).
+    let fixedBtnPos=null,fixedAnchor=null;
     function positionCamera(){
       const top=document.getElementById('recu-actions-top');
       if(!top)return false;
       if(!cachedAnchor||!cachedAnchor.isConnected||cachedAnchor.getBoundingClientRect().width<=0)cachedAnchor=anchorEl();
       if(!cachedAnchor)return false;
+      if(fixedAnchor!==cachedAnchor){fixedAnchor=cachedAnchor;fixedBtnPos=null;}
       const cam=top.querySelector('.recu-cam-btn'),down=top.querySelector('.recu-down-btn');
       if(!cam||!down)return false;
       const r=cachedAnchor.getBoundingClientRect();
-      // Anchor to the *visible* part of the video only: clamped inside the
-      // viewport, hidden once the video scrolls away, so the buttons never
-      // float over page images or jitter on scroll/resize.
-      const vx0=Math.max(r.left,0),vx1=Math.min(r.right,innerWidth);
-      const vy0=Math.max(r.top,0),vy1=Math.min(r.bottom,innerHeight);
-      const visible=vx1-vx0>=160&&vy1-vy0>=90;
-      cam.style.visibility=visible?'':'hidden';
-      if(!visible){down.style.visibility='hidden';return true;}
-      const topPx=(vy0+12)+'px';
-      cam.style.left=(vx0+12)+'px';cam.style.top=topPx;
-      // Download: top-right of visible video, but never under/over the
-      // Similar panel or the RecuDown panel.
-      if(document.getElementById('recu-panel')){down.style.visibility='hidden';return true;}
-      down.style.visibility='';down.style.top=topPx;
-      const sim=document.getElementById('rt-similar');
-      const sr=sim&&sim.style.display!=='none'?sim.getBoundingClientRect():null;
-      const overlaps=sr&&sr.width>0&&vx1-12>sr.left&&vx1-56<sr.right&&vy0+12<sr.bottom&&vy0+56>sr.top;
-      if(overlaps){
-        const left=sr.left-56; // sit left of Similar, still over the video
-        if(left<vx0+12){down.style.visibility='hidden';return true;}
-        down.style.right='auto';down.style.left=left+'px';
-      }else{
-        down.style.left='auto';down.style.right=Math.max(8,innerWidth-vx1+12)+'px';
+      if(!fixedBtnPos){
+        const vx0=Math.max(r.left,0),vx1=Math.min(r.right,innerWidth);
+        const vy0=Math.max(r.top,0),vy1=Math.min(r.bottom,innerHeight);
+        if(vx1-vx0<160||vy1-vy0<90||r.top<0||r.left<0){cam.style.visibility='hidden';down.style.visibility='hidden';return true;} // capture only with video top-left in view
+        fixedBtnPos={camLeft:vx0+12,downRight:Math.max(8,innerWidth-vx1+12),top:vy0+12};
+        cam.style.left=fixedBtnPos.camLeft+'px';cam.style.top=fixedBtnPos.top+'px';
+        down.style.left='auto';down.style.right=fixedBtnPos.downRight+'px';down.style.top=fixedBtnPos.top+'px';
       }
+      const overVideo=(cx,cy)=>cx>=r.left&&cx<=r.right&&cy>=r.top&&cy<=r.bottom&&cx>=0&&cx<=innerWidth&&cy>=0&&cy<=innerHeight;
+      cam.style.visibility=overVideo(fixedBtnPos.camLeft+22,fixedBtnPos.top+22)?'':'hidden';
+      const downCx=innerWidth-fixedBtnPos.downRight-22;
+      let downShow=overVideo(downCx,fixedBtnPos.top+22)&&!document.getElementById('recu-panel');
+      if(downShow){ // never over the Similar panel: hide, do not move
+        const sim=document.getElementById('rt-similar');
+        const sr=sim&&sim.style.display!=='none'&&getComputedStyle(sim).display!=='none'?sim.getBoundingClientRect():null;
+        if(sr&&sr.width>0&&downCx+22>sr.left&&downCx-22<sr.right&&fixedBtnPos.top+44>sr.top&&fixedBtnPos.top<sr.bottom)downShow=false;
+      }
+      down.style.visibility=downShow?'':'hidden';
       return true;
     }
     function ensure(force){
@@ -605,7 +605,7 @@
       });
     };
     window.addEventListener('scroll',schedulePosition,{passive:true});
-    window.addEventListener('resize',schedulePosition,{passive:true});
+    window.addEventListener('resize',()=>{fixedBtnPos=null;schedulePosition();},{passive:true});
     window.addEventListener('rt-similar-layout',schedulePosition); // re-anchor download when Similar opens/closes
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)ensure(true);});
     let mutationTimer=0;
