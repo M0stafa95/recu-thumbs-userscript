@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.61
+// @version      4.9.62
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.61';
+  const RT_VERSION='4.9.62';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   if (window.__thumbsNamesGeneral) return;
@@ -747,7 +747,7 @@
   // Firefox private = cold cache + no warm cookies: 8 card workers plus a
   // 16-wide filter queue stormed the site (rate-limit/protection), fetches
   // timed out and cards stuck on loading/solid placeholders (2026-12-24).
-  const CONCURRENCY = IS_FIREFOX ? 3 : 8;
+  const CONCURRENCY = IS_FIREFOX ? 2 : 8;
 
   // === PURE START ===
   function normalizeSexValue(v) {
@@ -888,7 +888,7 @@
   }
   function filterKeep(sex){ return sex==='female'||sex==='couple'||sex==='unknown'||!sex; }
   function isSolidImage(stddev){ return stddev<8; }
-  function concurrencyFor(ua){ return /Firefox\//.test(String(ua||'')) ? {cards:3,filter:4} : {cards:8,filter:16}; }
+  function concurrencyFor(ua){ return /Firefox\//.test(String(ua||'')) ? {cards:2,filter:3} : {cards:8,filter:16}; }
   function filterBadgeText(enabled,shown,hidden,version){
     return 'Female+Couple: '+(enabled?'ON':'OFF')+' \u2022 shown '+shown+' \u2022 hidden '+hidden+' \u2022 v'+version;
   }
@@ -900,9 +900,40 @@
   // placeholders CANNOT be detected: never accept blindly (Firefox private
   // showed solid red-brown cards this way); caller retries alternate thumb
   // via GM blob fetch, whose canvas is readable.
+  // Site red-gradient placeholder (Firefox screenshot 2026-12-24): grayscale
+  // stddev of a smooth red gradient exceeds the solid threshold, so it was
+  // ACCEPTED. Detect by colour: almost every pixel red-dominant, mean red
+  // at least ~2x green/blue, and smooth (low grayscale spread).
+  function isRedPlaceholder(st){
+    if(!st) return false;
+    return (st.redFrac||0)>=0.85 && (st.rMean||0)>=70 &&
+      st.rMean>=2.0*(st.gMean||0) && st.rMean>=2.0*(st.bMean||0) &&
+      (st.grayStd==null || st.grayStd<38);
+  }
+  function thumbFailureReason(status,st){
+    if(st && isRedPlaceholder(st)) return 'red-placeholder';
+    if(st && st.solid) return 'solid';
+    if(st && st.black) return 'black';
+    if(st && st.logoWhite) return 'logo';
+    if(status==='unverified' || (st && st.tainted)) return 'tainted';
+    if(status==='err') return 'img-load-fail';
+    if(status==='gm-fail') return 'gm-fail';
+    if(status==='reject') return 'tiny-or-reject';
+    return status||'unknown';
+  }
+  function diagText(counts){
+    const parts=Object.entries(counts||{}).filter(([,v])=>v>0)
+      .sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>k+':'+v);
+    return parts.length?' \u00b7 diag '+parts.join(' '):'';
+  }
+  // Host + first path segment only: pattern evidence without signed query.
+  function urlPatternCategory(url){
+    try{const u=new URL(String(url||''));return u.hostname+'/'+(u.pathname.split('/').filter(Boolean)[0]||'');}
+    catch(e){return 'bad-url';}
+  }
   function thumbVerdict(st){
     if(!st || st.tainted) return 'unverified';
-    if(st.logoWhite || st.solid || st.black) return 'reject';
+    if(st.logoWhite || st.solid || st.black || isRedPlaceholder(st)) return 'reject';
     if(st.width>=80 && st.height>=45) return 'accept';
     return 'reject';
   }
@@ -952,6 +983,12 @@
   } catch (e) {}
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let generation = 0; // bumped on AJAX URL change; stale workers stop
+  const cardDiag = {}; // failure reason -> count, shown in filter badge
+  function noteDiag(reason, name, url){
+    cardDiag[reason]=(cardDiag[reason]||0)+1;
+    try{console.info('[RecuCards]',reason,name||'',url?urlPatternCategory(url):'');}catch(e){}
+    if(window.__rtScheduleCounter)window.__rtScheduleCounter();
+  }
 
   function collectThumbs(doc, html, name) {
     const found = new Map();
@@ -1039,7 +1076,9 @@
         ranked.push('https://thumb.live.mmcdn.com/riw/' + encodeURIComponent(v) + '.jpg');
       }
     }
-    return [...new Set(ranked)].slice(0, 12);
+    const uniq=[...new Set(ranked)];
+    const alt=uniq.filter(u=>/mmcdn\.com/.test(u)).slice(0,2);
+    return [...new Set([...uniq.slice(0,10),...alt])].slice(0,12);
   }
 
   function analyzePage(doc, html, name) {
@@ -1394,15 +1433,19 @@
         const grid=img.naturalWidth>=640;
         ctx.drawImage(img,0,0,grid?img.naturalWidth/4:img.naturalWidth,grid?img.naturalHeight/4:img.naturalHeight,0,0,32,18);
         const d=ctx.getImageData(0,0,32,18).data;
-        let sum=0,dark=0,white=0,mean=0,cnt=0;
+        let sum=0,dark=0,white=0,mean=0,cnt=0,rS=0,gS=0,bS=0,red=0;
         for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;sum+=d[i]+d[i+1]+d[i+2];mean+=g;cnt++;
+          rS+=d[i];gS+=d[i+1];bS+=d[i+2];
+          if(d[i]>70&&d[i]>1.7*d[i+1]&&d[i]>1.7*d[i+2])red++;
           if(d[i]<25&&d[i+1]<25&&d[i+2]<25)dark++; if(d[i]>240&&d[i+1]>240&&d[i+2]>240)white++;}
         mean/=cnt; let varr=0;
         for(let i=0;i<d.length;i+=16){const g=(d[i]+d[i+1]+d[i+2])/3;varr+=(g-mean)*(g-mean);}
         const avgSum=sum/cnt;
+        const grayStd=Math.sqrt(varr/cnt);
         return {tainted:false,width:img.naturalWidth,height:img.naturalHeight,avgSum,
           black:avgSum<24||dark/cnt>0.55,logoWhite:white/cnt>0.82,
-          solid:isSolidImage(Math.sqrt(varr/cnt))};
+          solid:isSolidImage(grayStd),grayStd,
+          rMean:rS/cnt,gMean:gS/cnt,bMean:bS/cnt,redFrac:red/cnt};
       }catch(e){ return {tainted:true,width:img.naturalWidth,height:img.naturalHeight}; }
     }
     function loadImgEl(src,opts){
@@ -1419,11 +1462,29 @@
     async function tryThumbCandidate(src,name){
       const gm=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:(window.__rtGM&&window.__rtGM.xhr);
       if(gm){
+        // Firefox private + Tampermonkey: responseType 'blob' can come back
+        // as ArrayBuffer/string or fail on partitioned cookies; accept any
+        // binary shape, send site referer, require HTTP 200.
         const blob=await new Promise((resolve)=>{
-          try{gm({method:'GET',url:src,responseType:'blob',timeout:IS_FIREFOX?5000:6000,
-            onload:r=>resolve(r&&r.response&&r.response.size>500?r.response:null),
-            onerror:()=>resolve(null),ontimeout:()=>resolve(null)});}catch(e){resolve(null);}
+          const done=r=>{
+            try{
+              if(!r||(r.status&&r.status!==200))return resolve(null);
+              const resp=r.response;
+              if(resp&&resp.size>500)return resolve(resp);
+              if(resp&&resp.byteLength>500)return resolve(new Blob([resp]));
+              if(typeof resp==='string'&&resp.length>500){
+                const bytes=new Uint8Array(resp.length);
+                for(let i=0;i<resp.length;i++)bytes[i]=resp.charCodeAt(i)&255;
+                return resolve(new Blob([bytes]));
+              }
+            }catch(e){}
+            resolve(null);
+          };
+          try{gm({method:'GET',url:src,responseType:'blob',timeout:IS_FIREFOX?6000:6000,
+            headers:{Referer:location.origin+'/',Accept:'image/avif,image/webp,image/*,*/*;q=0.8'},
+            onload:done,onerror:()=>resolve(null),ontimeout:()=>resolve(null)});}catch(e){resolve(null);}
         });
+        if(!blob)noteDiag('gm-fail',name,src);
         if(blob){
           const objUrl=URL.createObjectURL(blob);
           const img=await loadImgEl(objUrl,{});
@@ -1470,7 +1531,8 @@
                 box.textContent = ''; box.appendChild(res.img); loaded = true; break;
               }
               // solid/black/logo/unverified: retry alternate thumb, never show it
-              if (res.status === 'reject' && !lastResort && res.stats && !res.stats.logoWhite && !res.stats.solid && !res.stats.black && res.stats.avgSum >= 12 && res.img.naturalWidth >= 40 && res.img.naturalHeight >= 22) lastResort = res.img;
+              if (res.status !== 'accept') noteDiag(thumbFailureReason(res.status,res.stats), name, src);
+              if (res.status === 'reject' && !lastResort && res.stats && !res.stats.logoWhite && !res.stats.solid && !res.stats.black && !isRedPlaceholder(res.stats) && res.stats.avgSum >= 12 && res.img.naturalWidth >= 40 && res.img.naturalHeight >= 22) lastResort = res.img;
             }
             if (!loaded && lastResort) { if (lastResort.naturalWidth < 640) lastResort.classList.add('rt-single'); box.textContent=''; box.appendChild(lastResort); loaded = true; }
             if (!loaded) throw new Error('all thumb candidates failed');
@@ -1480,7 +1542,7 @@
             if (cacheObj[name] && !cacheObj[name].noRecordings) { cacheObj[name].thumb=''; cacheObj[name].thumbs=[]; cacheObj[name].ts=Date.now()-CACHE_TTL; } writeCache(cacheObj);
             if (window.__thumbsInfoPromises) delete window.__thumbsInfoPromises[name];
             if (round < 1) { box.textContent = 'retry…'; retry.push({ name, href }); }
-            else { box.textContent = 'no thumb'; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
+            else { box.textContent = 'no thumb'; card.title=name+' \u00b7 '+Object.keys(cardDiag).slice(-1)[0]; card.dataset.thumb='done'; card.classList.remove('fc-checking'); fail++; }
           }
           update();
         }
@@ -1777,7 +1839,7 @@
       const sex = sexByName.get(item.name) || null;
       if (enabled && sex && sex !== 'unknown' && !KEEP.has(sex)) hidden++; else shown++; // non-strict: checking/unknown count as shown
     }
-    ensureButton().textContent = filterBadgeText(enabled, shown, hidden, RT_VERSION);
+    ensureButton().textContent = filterBadgeText(enabled, shown, hidden, RT_VERSION) + diagText(cardDiag);
   }
   function scheduleCounter() {
     if (counterTimer) return;
