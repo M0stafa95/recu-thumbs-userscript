@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.83
+// @version      4.9.84
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.83';
+  const RT_VERSION='4.9.84';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -1334,12 +1334,14 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const gmBlob=url=>new Promise(res=>{
       const req=(typeof GM_xmlhttpRequest==='function')?GM_xmlhttpRequest:null;
       if(!req)return res(null);
-      try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*'},onload:r=>{try{if(!r||(r.status&&r.status!==200))return res(null);const x=r.response;if(x&&x.size>500)return res(x);if(x&&x.byteLength>500)return res(new Blob([x]));if(typeof x==='string'&&x.length>500){const b=new Uint8Array(x.length);for(let i=0;i<x.length;i++)b[i]=x.charCodeAt(i)&255;return res(new Blob([b]));}res(null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
+      try{req({method:'GET',url,responseType:'blob',timeout:6000,headers:{Accept:'image/*',Referer:location.href},onload:r=>{try{if(!r||(r.status&&r.status!==200))return res(null);const x=r.response;if(x&&x.size>500)return res(x);if(x&&x.byteLength>500)return res(new Blob([x]));if(typeof x==='string'&&x.length>500){const b=new Uint8Array(x.length);for(let i=0;i<x.length;i++)b[i]=x.charCodeAt(i)&255;return res(new Blob([b]));}res(null);}catch(e){res(null);}},onerror:()=>res(null),ontimeout:()=>res(null)});}catch(e){res(null);}
     });
     const fetchBlob=async url=>{
       if(!url)return null;
-      try{const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),6000);const r=await fetch(url,{credentials:'include',signal:ctl.signal});clearTimeout(tm);if(r.ok){const b=await r.blob();if(b.size>500)return b;}}catch(e){}
-      return gmBlob(url);
+      // Locked-poster image host often blocks/hangs one path (page fetch
+      // CORS/referer vs GM): race both, first real image wins.
+      const viaFetch=(async()=>{try{const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),6000);const r=await fetch(url,{credentials:'include',signal:ctl.signal});clearTimeout(tm);if(r.ok){const b=await r.blob();if(b.size>500)return b;}}catch(e){}return null;})();
+      return await new Promise(res=>{let left=2,done=false;const fin=b=>{if(done)return;if(b&&b.size>500){done=true;res(b);}else if(--left===0)res(null);};viaFetch.then(fin);gmBlob(url).then(fin);});
     };
     const bitmapOf=async blob=>{if(!blob)return null;try{return await withTimeout(createImageBitmap(blob),5000,null);}catch(e){
       return new Promise(res=>{const img=new Image();const u=URL.createObjectURL(blob);img.onload=()=>res(img);img.onerror=()=>res(null);img.src=u;});
@@ -1382,7 +1384,11 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const {cx,cy,cw,ch}=displayMap(bw,bh,rect,fit,cs||{},!!isBg);
       const x1=Math.max(R.L,cx),y1=Math.max(R.T,cy),x2=Math.min(R.R,cx+cw),y2=Math.min(R.B,cy+ch);
       if(x2-x1<8||y2-y1<8)return null;
-      if(((x2-x1)*(y2-y1))/Math.max(1,(R.R-R.L)*(R.B-R.T))<0.7)return null; // source must cover selection, wrong candidate rejected
+      const cover=((x2-x1)*(y2-y1))/Math.max(1,(R.R-R.L)*(R.B-R.T));
+      const centreIn=(R.L+R.R)/2>=cx&&(R.L+R.R)/2<=cx+cw&&(R.T+R.B)/2>=cy&&(R.T+R.B)/2<=cy+ch;
+      // Larger box may extend beyond the locked poster/player: crop the
+      // exact visible intersection. Off-centre low-cover = wrong candidate.
+      if(cover<0.35||(!centreIn&&cover<0.7))return null;
       const kx=bw/cw,ky=bh/ch;
       const sw=(x2-x1)*kx,sh=(y2-y1)*ky;
       // Exact selected region: selection and element rects are CSS pixels
@@ -1403,7 +1409,8 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         if(mean<18||bright/n<0.08||dark/n>0.92||variance<12)return null; // mostly-black crop never uploads
       }catch(e){return null;}
       const b=await canvasBlob(c);
-      return b&&b.size>300?b:null;
+      if(b&&b.size>300){try{b.__rtCropRect={L:x1,T:y1,R:x2,B:y2};}catch(e){}return b;}
+      return null;
     }
     const bgUrls=el=>{try{const bg=getComputedStyle(el).backgroundImage||'';return [...bg.matchAll(/url\((['"]?)(.*?)\1\)/g)].map(m=>m[2]).filter(u=>u&&!/^data:/.test(u));}catch(e){return[];}};
     const attrUrls=el=>{const out=[];if(!el||!el.getAttribute)return out;for(const a of el.attributes||[]){const v=a.value||'';if(v.length<8)continue;if(/^(src|poster|data-src|data-original|data-lazy|data-image|data-thumb|data-poster|data-bg|data-background)$/i.test(a.name)||(/data-/i.test(a.name)&&/\.(jpe?g|png|webp|avif)(\?|$)/i.test(v)))out.push(v.split(/\s+/)[0]);if(a.name==='srcset')out.push(v.split(',').pop().trim().split(/\s+/)[0]);}return out;};
@@ -1424,6 +1431,27 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       const img=doc.querySelector('video[poster],img');return img?(img.getAttribute('poster')||img.getAttribute('src')):null;}catch(e){return null;}
     }
     async function captureCanvas(R){
+      // Locked poster page: no decoded frame, poster/contact-sheet is the
+      // only image. Try page-level poster/thumbnail candidates mapped onto
+      // the player rect first (video poster, og:image, JSON-LD, embedded
+      // storyboard URLs, loaded image resources for this video id).
+      const posterFirst=async()=>{
+        const anchor=videoEl()||anchorEl();if(!anchor)return null;
+        const ar=docRect(anchor);
+        if(Math.min(R.R,ar.right)-Math.max(R.L,ar.left)<=6||Math.min(R.B,ar.bottom)-Math.max(R.T,ar.top)<=6)return null;
+        const urls=[],seen=new Set();
+        const push=u=>{if(!u)return;try{const abs=new URL(String(u).replace(/\\\//g,'/'),location.href).href;if(!seen.has(abs)&&!/\.(mp4|webm|m3u8|mpd)(\?|$)/i.test(abs)){seen.add(abs);urls.push(abs);}}catch(e){}};
+        document.querySelectorAll('video[poster]').forEach(v=>push(v.poster));
+        document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],meta[property="og:image:secure_url"]').forEach(m=>push(m.content));
+        document.querySelectorAll('script[type="application/ld+json"]').forEach(sc=>{try{const j=JSON.parse(sc.textContent);(Array.isArray(j)?j:[j]).forEach(o=>{if(o&&o.thumbnailUrl)(Array.isArray(o.thumbnailUrl)?o.thumbnailUrl:[o.thumbnailUrl]).forEach(push);});}catch(e){}});
+        const vid=(location.pathname.match(/\/video\/([^/]+)/)||[])[1]||'';
+        try{document.querySelectorAll('script:not([src])').forEach(sc=>{const t=(sc.textContent||'').slice(0,250000);for(const m of t.matchAll(/https?:\\?\/\\?\/[^\s"'<>]+?\.(?:jpe?g|png|webp)(?:\?[^\s"'<>]*)?/gi)){const u=m[0];if((vid&&u.includes(vid))||/thumb|preview|storyboard|poster|snapshot/i.test(u))push(u);if(urls.length>=12)return;}});}catch(e){}
+        try{performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\.(jpe?g|png|webp)(\?|$)/i.test(u)&&(!vid||u.includes(vid))&&!/logo|avatar|icon/i.test(u)).slice(-8).forEach(push);}catch(e){}
+        const acs=getComputedStyle(anchor),afit=(anchor.tagName==='IMG'||anchor.tagName==='VIDEO')?(acs.objectFit||'fill'):'cover';
+        const fetched=await Promise.all(urls.slice(0,8).map(async url=>({url,blob:await withTimeout(fetchBlob(url),7000,null)})));
+        for(const {blob} of fetched){if(!blob)continue;const bmp=await bitmapOf(blob);if(!bmp)continue;const b=await cropBitmap(bmp,R,ar,afit,acs,false);if(b)return b;}
+        return null;
+      };
       // Direct decoded video frame first: never storyboard/poster when the
       // player frame itself is available and intersects the selection.
       const v=videoEl();
@@ -1434,6 +1462,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
           try{c.getContext('2d').drawImage(v,0,0);const bmp=await bitmapOf(await canvasBlob(c));const b=bmp&&await cropBitmap(bmp,R,vr,getComputedStyle(v).objectFit||'fill',getComputedStyle(v),false);if(b)return b;}catch(e){}
         }
       }
+      const lockedPoster=await posterFirst();if(lockedPoster)return lockedPoster; // locked/no-frame poster/contact-sheet crop
       for(const {el,r} of sources(R)){
         const cs=getComputedStyle(el);
         const fit=el.tagName==='IMG'||el.tagName==='VIDEO'?(cs.objectFit||'fill'):'fill';
@@ -1445,7 +1474,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         // contact-sheet <img> is rendered 400% inside an overflow-hidden card,
         // so cropping with the card rect would map the whole sprite wrongly.
         const cand=[];const seenU=new Set();
-        const pushCand=(url,node,isBg)=>{if(!url)return;let abs;try{abs=new URL(url,location.href).href;}catch(e){return;}const key=abs+'|'+(node===el?'self':(node.tagName||''));if(seenU.has(key))return;seenU.add(key);cand.push({url:abs,node,isBg:!!isBg});};
+        const pushCand=(url,node,isBg)=>{if(!url)return;let abs;try{abs=new URL(url,location.href).href;}catch(e){return;}if(/\.(mp4|webm|m3u8|mpd)(\?|$)/i.test(abs))return;const key=abs+'|'+(node===el?'self':(node.tagName||''));if(seenU.has(key))return;seenU.add(key);cand.push({url:abs,node,isBg:!!isBg});}; // never fetch the video file as an image candidate
         attrUrls(el).forEach(u=>pushCand(u,el,false));
         bgUrls(el).forEach(u=>pushCand(u,el,true));
         if(el.querySelectorAll)el.querySelectorAll('img,video,source').forEach(d=>{
@@ -1456,16 +1485,21 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         let node=el.parentElement;
         for(let i=0;i<3&&node;i++,node=node.parentElement){attrUrls(node).forEach(u=>pushCand(u,node,false));bgUrls(node).forEach(u=>pushCand(u,node,true));}
         if(el.tagName==='IMG'&&el.naturalWidth){const b=await cropBitmap(el,R,r,fit,cs,false);if(b)return b;}
-        const tryCand=async({url,node:nd,isBg})=>{
-          const blob=await withTimeout(fetchBlob(url),4500,null);if(!blob)throw 0;
-          const bmp=await bitmapOf(blob);if(!bmp)throw 0;
-          const nr=docRect(nd);
-          const ncs=getComputedStyle(nd);
+        // Poster/thumbnail/contact-sheet candidates first; fetch in
+        // parallel (sequential 4.5s timeouts blew the capture deadline on
+        // locked pages) but crop strictly in priority order, so no
+        // wrong source can win a race.
+        const candScore=cd=>{let sc=0;if(/poster|thumb|preview|storyboard|snapshot|cover/i.test(cd.url))sc+=50;if(cd.node.tagName==='VIDEO')sc+=30;if(cd.node.tagName==='IMG')sc+=25;if(cd.isBg)sc+=10;if(/\.(jpe?g|png|webp|avif)(\?|$)/i.test(cd.url))sc+=10;return sc;};
+        cand.sort((a,b)=>candScore(b)-candScore(a));
+        const fetchedCand=await Promise.all(cand.slice(0,8).map(async cd=>({...cd,blob:await withTimeout(fetchBlob(cd.url),7000,null)})));
+        for(const {node:nd,isBg,blob} of fetchedCand){
+          if(!blob)continue;
+          const bmp=await bitmapOf(blob);if(!bmp)continue;
+          const nr=docRect(nd),ncs=getComputedStyle(nd);
           const nfit=nd.tagName==='IMG'||nd.tagName==='VIDEO'?(ncs.objectFit||'fill'):'fill';
           const b=await cropBitmap(bmp,R,nr.width>10?nr:r,nfit,ncs,isBg);
-          if(!b)throw 0;return b;
-        };
-        for(const cd of cand.slice(0,10)){try{return await tryCand(cd);}catch(e){}} // sequential prioritized candidates, no wrong-source race
+          if(b)return b;
+        }
         const link=(el.closest&&el.closest('a[href*="/video/"]'))||(el.querySelector&&el.querySelector('a[href*="/video/"]'));
         if(link){
           const og=await withTimeout(ogImage(new URL(link.getAttribute('href'),location.href).href),7000,null);
@@ -1482,9 +1516,9 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       try{
         try{if(window.__rtGM&&window.__rtGM.del)window.__rtGM.del('fcf_frame');else if(typeof GM_deleteValue==='function')GM_deleteValue('fcf_frame');}catch(e){} // clear stale frame before capture
         toast('بلقط الصورة...');
-        let blob=await withTimeout(captureCanvas(R),9000,null);
-        if(blob){try{const vb=await bitmapOf(blob),vw=vb&&(vb.width||vb.naturalWidth),vh=vb&&(vb.height||vb.naturalHeight),selA=(R.R-R.L)/Math.max(1,R.B-R.T);if(!vw||!vh||Math.abs((vw/vh)-selA)/selA>0.25)blob=null;}catch(e){blob=null;}} // aspect must match green box
-        if(!blob||blob.size<300){toast('مقدرتش ألقط — فتحت البحث، جرّب مربع أكبر');goSearch();return;}
+        let blob=await withTimeout(captureCanvas(R),20000,null); // locked poster candidates fetch in parallel, still bounded
+        if(blob){try{const vb=await bitmapOf(blob),vw=vb&&(vb.width||vb.naturalWidth),vh=vb&&(vb.height||vb.naturalHeight),cr=blob.__rtCropRect||R,selA=(cr.R-cr.L)/Math.max(1,cr.B-cr.T);if(!vw||!vh||Math.abs((vw/vh)-selA)/selA>0.25)blob=null;}catch(e){blob=null;}} // aspect must match actual cropped region
+        if(!blob||blob.size<300){toast('مقدرتش ألقط — جرّب مربع حوالين الوش في الملصق');try{if(tab&&!tab.closed&&tab.document&&tab.document.body)tab.document.body.textContent='مقدرتش ألقط الصورة من الملصق. ارجع لتبويب الفيديو وجرّب مربع حوالين الوش.';}catch(e){}return;} // never open CamGirlFinder empty
         let copied=false;
         try{const bmp=await bitmapOf(blob);const c=document.createElement('canvas');c.width=bmp.width||bmp.naturalWidth;c.height=bmp.height||bmp.naturalHeight;c.getContext('2d').drawImage(bmp,0,0);const png=await canvasBlob(c,'image/png');await withTimeout(navigator.clipboard.write([new ClipboardItem({'image/png':png})]),3000,null);copied=true;}catch(e){}
         let stored=false,b64='';
@@ -1504,7 +1538,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
           stored=true;
         }
         toast(stored?'بيبحث بالصورة تلقائيًا...':(copied?'اتنسخت الصورة — الصقها في البحث':'افتح البحث والصق الصورة'));
-      }catch(e){toast('مقدرتش ألقط الفريم — فتحت البحث');goSearch();}
+      }catch(e){toast('مقدرتش ألقط الفريم — جرّب تاني');try{if(tab&&!tab.closed&&tab.document&&tab.document.body)tab.document.body.textContent='مقدرتش ألقط الصورة. ارجع لتبويب الفيديو وجرّب الكاميرا تاني.';}catch(e2){}} // no empty search tab
     }
     const ICON={
       download:'<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/><path d="M4 19h16"/></svg>',
@@ -1669,7 +1703,7 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const me=dec(current).toLowerCase();
     const accounts=new Map(); // lowercase name -> {name,thumb}
     const fetched=new Set();
-    let state='idle', open=autoShow, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0, attempts=0, loadTimer=0, loadStarted=0; // auto-show on video + performer list pages, fetch delayed+spaced below
+    let state='idle', open=autoShow, clicks=0, lastClick=0, panel=null, drawn='', lastRender=0, renderTimer=0, attempts=0, waitAttempts=0, loadingNow=false, loadTimer=0, loadStarted=0; // auto-show on video + performer list pages, fetch delayed+spaced below
 
     const vidName=a=>{
       let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return '';}
@@ -1677,8 +1711,8 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       return m?dec(m[1]):'';
     };
     const sectionOf=doc=>{
-      const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>/^\s*Similar Recordings\s*$/i.test(e.textContent||''));
-      for(let el=h&&h.parentElement,i=0;el&&i<4;i++,el=el.parentElement){
+      const h=[...doc.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(e=>/^\s*Similar(?: Recordings| Performers| Models)?\s*$/i.test(e.textContent||''));
+      for(let el=h&&h.parentElement,i=0;el&&i<8;i++,el=el.parentElement){
         if(el===doc.body)return null; // heading ancestor may contain player; links still extracted
         if(el.querySelector('a[href*="/video/"]'))return el;
       }
@@ -1692,17 +1726,46 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
       }
       return '';
     };
+    const addName=(n,a)=>{if(!n||n.toLowerCase()===me)return;const k=n.toLowerCase(),old=accounts.get(k),thumb=a?thumbIn(a):'';
+      if(!old){if(accounts.size<60)accounts.set(k,{name:n,thumb});}else if(!old.thumb&&thumb)old.thumb=thumb;};
     const addFrom=root=>{
-      root.querySelectorAll('a[href*="/video/"]').forEach(a=>{
-        const n=vidName(a);if(!n||n.toLowerCase()===me)return;
-        const k=n.toLowerCase(),old=accounts.get(k),thumb=thumbIn(a);
-        if(!old){if(accounts.size<60)accounts.set(k,{name:n,thumb});}else if(!old.thumb&&thumb)old.thumb=thumb;
-      });
+      root.querySelectorAll('a[href*="/video/"]').forEach(a=>addName(vidName(a),a));
+      // Similar page/section may link performer pages, not videos.
+      root.querySelectorAll('a[href]').forEach(a=>{let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
+        const m=p.match(/^\/performer\/([^/]+)(?:\/|$)/)||p.match(/^\/([^/]+)\/(?:likes|latest|views|bookmarked|videos|recordings)(?:\/|$)/);
+        if(m&&!/^(performer|performers|search|login|similar|type|tag|tags)$/i.test(m[1]))addName(dec(m[1]),a);});
+    };
+    const addAfterHeading=doc=>{ // section container too deep/body: links after Similar heading, before next heading
+      const h=[...doc.querySelectorAll('h1,h2,h3,h4')].find(e=>/^\s*Similar(?: Recordings| Performers| Models)?\s*$/i.test(e.textContent||''));
+      if(!h)return;
+      const nextH=[...doc.querySelectorAll('h1,h2,h3,h4')].find(e=>e!==h&&(h.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)&&(e.textContent||'').trim().length>2);
+      const inRange=a=>(h.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)&&(!nextH||(a.compareDocumentPosition(nextH)&Node.DOCUMENT_POSITION_FOLLOWING));
+      doc.querySelectorAll('a[href]').forEach(a=>{if(!inRange(a))return;const n=vidName(a);if(n){addName(n,a);return;}
+        let p='';try{p=new URL(a.getAttribute('href')||'',location.origin).pathname;}catch(e){return;}
+        const m=p.match(/^\/performer\/([^/]+)(?:\/|$)/);if(m)addName(dec(m[1]),a);});
+    };
+    const addEmbedded=doc=>{try{doc.querySelectorAll('script:not([src])').forEach(sc=>{const t=(sc.textContent||'').slice(0,300000);
+      for(const m of t.matchAll(/\/(?:performer\/)?([A-Za-z0-9_.-]{2,40})\/video\//g))addName(dec(m[1]),null);});}catch(e){}};
+    const similarUrls=()=>{ // exact Similar/See-all link from page first, guessed routes only as fallback
+      const urls=[],seen=new Set();const push=u=>{try{const abs=new URL(u,location.origin).href;if(!seen.has(abs)){seen.add(abs);urls.push(abs);}}catch(e){}};
+      document.querySelectorAll('a[href]').forEach(a=>{const href=a.getAttribute('href')||'',txt=(a.textContent||'').trim();
+        if(/similar/i.test(href)||/^\W*(similar|see all|show more)\b/i.test(txt))push(href);});
+      push(location.origin+'/performer/'+encodeURIComponent(current)+'/similar');
+      push(location.origin+'/'+encodeURIComponent(current)+'/similar');
+      return urls.slice(0,4);
     };
     const getDoc=async url=>{ // hard 8s timeout incl. body, older Firefox too
       const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
       const work=(async()=>{const r=await fetch(url,{credentials:'same-origin',signal:ctl.signal});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await r.text(),'text/html');})();
-      try{return await Promise.race([work,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8500))]);}finally{clearTimeout(tm);}
+      const gmDoc=()=>new Promise((res,rej)=>{if(typeof GM_xmlhttpRequest!=='function')return rej(new Error('no GM'));
+        try{GM_xmlhttpRequest({method:'GET',url,timeout:8000,headers:{Accept:'text/html'},onload:r=>{if(r&&r.status>=200&&r.status<300&&r.responseText)res(new DOMParser().parseFromString(r.responseText,'text/html'));else rej(new Error('GM HTTP '+(r&&r.status)));},onerror:()=>rej(new Error('GM error')),ontimeout:()=>rej(new Error('GM timeout'))});}catch(e2){rej(e2);}});
+      const docBlocked=doc=>{const txt=(doc.body&&doc.body.innerText||'').slice(0,4000);
+        return /cloudflare|attention required|refresh the page|sign in to continue|log in to continue/i.test(txt)||!doc.querySelector('a[href*="/video/"],a[href*="/performer/"]');};
+      try{const doc=await Promise.race([work,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8500))]);
+        if(docBlocked(doc)){try{return await gmDoc();}catch(e){return doc;}} // 200 protection/login page parses empty: GM path
+        return doc;}
+      catch(e){return await gmDoc();} // page fetch blocked (sneakypear retry kept failing): GM path
+      finally{clearTimeout(tm);}
     };
     // "See all" / "Show more" that are real links: read those pages too.
     const followLinks=async sec=>{
@@ -1753,7 +1816,8 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
         panel.textContent=state==='error'?'المشابه ما اتحمّلش.':'ما لقيتش قسم Similar.';
         const rb=document.createElement('button');rb.type='button';rb.textContent='إعادة المحاولة';
         rb.style.cssText='display:block;margin:8px auto 2px;padding:7px 14px;border:1px solid #d8a6ec;border-radius:999px;background:#a046c8;color:#fff;font:700 13px system-ui;cursor:pointer';
-        rb.onclick=()=>{attempts=0;state='idle';drawn='';loadForList();};panel.appendChild(rb);return;}
+        rb.onclick=()=>{attempts=0;waitAttempts=0;fetched.clear();state='idle';drawn='';loadForList();}; // manual retry is a fresh attempt
+        panel.appendChild(rb);return;}
       const grid=document.createElement('div');
       grid.style.cssText='display:grid;grid-template-columns:1fr;gap:8px'; // one Similar card per row
       panel.appendChild(grid);
@@ -1791,33 +1855,40 @@ drag=false;const R={L:Math.min(sx,e.clientX)+scrollX,T:Math.min(sy,e.clientY)+sc
     const cacheLoad=()=>{try{const c=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
       if(c&&Date.now()-c.t<600000&&Array.isArray(c.items)){c.items.slice(0,60).forEach(x=>accounts.set(x.name.toLowerCase(),x));return accounts.size>0;}}catch(e){}return false;};
     const cacheSave=()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),items:[...accounts.values()].slice(0,60)}));}catch(e){}};
-    const scheduleLoad=ms=>{clearTimeout(loadTimer);loadTimer=setTimeout(()=>{if(open&&state!=='ready'&&state!=='loading')loadForList();},ms);};
+    const scheduleLoad=ms=>{clearTimeout(loadTimer);loadTimer=setTimeout(()=>{if(open&&state!=='ready')loadForList();},ms);}; // retry never dropped by loading state; loadingNow guard reschedules
     const loadForList=async()=>{
-      if(state==='loading'||state==='ready')return;
-      if((document.hidden||dialogVisible())&&attempts<2){attempts++;scheduleLoad(3000);render();return;} // bounded hidden/dialog wait, then fetch anyway
-      attempts++;loadStarted=Date.now();
+      if(state==='ready')return;
+      if(loadingNow){scheduleLoad(3000);return;} // watchdog/manual retry never races the in-flight load
+      if((document.hidden||dialogVisible())&&waitAttempts<2){waitAttempts++;scheduleLoad(3000);render();return;} // bounded hidden/dialog wait, does not burn fetch attempts
+      attempts++;loadStarted=Date.now();loadingNow=true;
       state='loading';drawn='';render();
       const gen=loadStarted;const watchdog=setTimeout(()=>{if(state==='loading'&&loadStarted===gen){state=accounts.size?'ready':'error';drawn='';render();if(state==='error'&&attempts<3)scheduleLoad(5000);}},15000); // hard deadline, never بيحمّل forever
-      try{const sec=sectionOf(document);if(sec){addFrom(sec);if(accounts.size){renderThrottled();cacheSave();}}}catch(e){}
+      try{const sec=sectionOf(document);if(sec)addFrom(sec);if(!accounts.size)addAfterHeading(document);if(accounts.size){renderThrottled();cacheSave();}}catch(e){}
       try{
-        let url=location.origin+'/performer/'+encodeURIComponent(current)+'/similar';
-        for(let page=0;page<10&&url;page++){
-          if(page>0){
-            // Space same-origin page fetches so Similar cannot compete with
-            // the player connection/heartbeat; pause while tab is hidden.
-            if(!await waitSafe(900))break; // 900ms+ between pages, hidden pauses, dialog stops
+        for(const startUrl of similarUrls()){
+          if(accounts.size>=25)break;
+          let url=startUrl;
+          for(let page=0;page<10&&url;page++){
+            if(page>0){
+              // Space same-origin page fetches so Similar cannot compete with
+              // the player connection/heartbeat; pause while tab is hidden.
+              if(!await waitSafe(900))break; // 900ms+ between pages, hidden pauses, dialog stops
+            }
+            if(dialogVisible())break;
+            const before=accounts.size;
+            const doc=await getDoc(url);addFrom(doc.body);if(accounts.size===before)addAfterHeading(doc);if(accounts.size===before)addEmbedded(doc);
+            renderThrottled();cacheSave();
+            if(accounts.size>=60)break;
+            if(page===0&&accounts.size===before)break; // wrong/blocked route: try next Similar URL
+            const next=[...doc.querySelectorAll('a[href]')].find(a=>/^\W*(next|›|»)/i.test((a.textContent||'').trim()));
+            url=next?new URL(next.getAttribute('href'),location.origin).href:'';
+            if(fetched.has(url))break;fetched.add(url);
           }
-          if(dialogVisible())break;
-          const doc=await getDoc(url);addFrom(doc.body);
-          renderThrottled();cacheSave();
-          if(accounts.size>=60)break;
-          const next=[...doc.querySelectorAll('a[href]')].find(a=>/^\W*(next|›|»)/i.test((a.textContent||'').trim()));
-          url=next?new URL(next.getAttribute('href'),location.origin).href:'';
-          if(fetched.has(url))break;fetched.add(url);
         }
         state=accounts.size?'ready':'error';
       }catch(e){state=accounts.size?'ready':'error';}
-      clearTimeout(watchdog);
+      clearTimeout(watchdog);loadingNow=false;
+      if(state==='ready'){attempts=0;waitAttempts=0;}
       if(state==='error'&&attempts<3)scheduleLoad(attempts*5000); // auto-retry backoff, then retry button
       drawn='';render();
     };
