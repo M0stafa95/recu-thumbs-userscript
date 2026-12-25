@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.89
+// @version      4.9.90
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,7 +22,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.89';
+  const RT_VERSION='4.9.90';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -33,8 +33,8 @@
   if (IS_RECU && /^\/performers(\/|$)/.test(location.pathname) && !window.__rtCardsSeparate) { window.__rtCardsSeparate = true; window.__rtCardsClaimedByMain = true; }
 
 
-  // Recutrans inline (merged): select a username on any other site
-  // (including CamGirlFinder) to preview Recutrans search in a popup;
+  // Recutrans inline (merged): select a username on CamGirlFinder
+  // only (Mostafa 2026-12-25) to preview Recutrans search in a popup;
   // inside that iframe (#rt=name)
   // isolate the site search box and type the name.
   {
@@ -293,7 +293,7 @@
         if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
         return;
       }
-    } else {
+    } else if (IS_CAMGIRL) {
       // Card next to the selected name that searches the site by name
       // and shows everything that comes up, like the old inline script.
       // The site shield blocks its own search inside an iframe in
@@ -570,7 +570,6 @@
       neutralize();
       new MutationObserver(()=>neutralize()).observe(document.documentElement,{childList:true,subtree:true});
       setInterval(neutralize,2000);
-      if(!IS_CAMGIRL)return;
     }
   }
 
