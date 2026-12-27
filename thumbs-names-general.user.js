@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.92
+// @version      4.9.93
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -23,7 +23,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.92';
+  const RT_VERSION='4.9.93';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
@@ -885,15 +885,86 @@
         btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
 
-      // Search the CamGirlFinder result names on CamWhores instead:
-      // a model exists there only if her /models/<slug>/ page answers
-      // with her own title/canonical and real video links. The site
-      // search resolves slug spelling (case/underscore) when the exact
-      // name 404s; no name variants are generated here.
+      // Search the CamGirlFinder result names on CamWhores and show
+      // the VIDEOS themselves (Mostafa 2026-12-27: it is a video
+      // site, not a names site). Videos come from the model's own
+      // /models/<slug>/ pages (identity-verified) and, when the exact
+      // slug misses, from site-search video cards that provably belong
+      // to the name plus the resolved model page. No name variants
+      // are generated here.
       const CW_ORIGIN='https://www.camwhores.tv';
+      const CW_MAX_PAGES=3;        // model pages per name
+      const CW_MAX_PER_NAME=90;    // videos per name
+      const CW_MAX_TOTAL=600;      // videos shown in the panel
+      const cwAbs=u=>{u=String(u||'').trim().replace(/&amp;/g,'&');
+        if(u.startsWith('//'))return 'https:'+u;
+        if(u.startsWith('/'))return CW_ORIGIN+u;
+        return u;
+      };
+      const cwText=s=>{return String(s||'').replace(/<[^>]+>/g,' ')
+        .replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'")
+        .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&nbsp;/g,' ')
+        .replace(/\s+/g,' ').trim();
+      };
+      const cwParseVideos=(html,name,requireMatch,expectedSlug)=>{
+        // Drop page chrome and related/recommended rails: only the
+        // listing itself may contribute videos.
+        const h=String(html||'')
+          .replace(/<header[\s\S]*?<\/header>/gi,' ')
+          .replace(/<footer[\s\S]*?<\/footer>/gi,' ')
+          .replace(/<nav[\s\S]*?<\/nav>/gi,' ')
+          .replace(/<aside[\s\S]*?<\/aside>/gi,' ');
+        const byId=new Map();
+        const anchorRe=/<a\b([^>]*href=["']([^"']*\/videos\/(\d+)\/[^"']*)["'][^>]*)>([\s\S]*?)<\/a>/gi;
+        let m;
+        while((m=anchorRe.exec(h))){
+          const attrs=m[1],url=cwAbs(m[2]),id=m[3],inner=m[4];
+          const modelM=inner.match(/\/models\/([^/?#"']+)/);
+          let modelSlug='';if(modelM){try{modelSlug=decodeURIComponent(modelM[1]);}catch(e){modelSlug=modelM[1];}}
+          if(modelSlug&&!closeName(modelSlug,expectedSlug||name))continue; // another model's video
+          const titleAttr=(attrs.match(/\btitle=["']([^"']+)["']/i)||[])[1]||'';
+          const titleTag=(inner.match(/<(?:strong|span|div)[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)<\/(?:strong|span|div)>/i)||[])[1]||'';
+          const alt=(inner.match(/<img[^>]+alt=["']([^"']+)["']/i)||[])[1]||'';
+          const slugTitle=(url.match(/\/videos\/\d+\/([^/?#]+)/)||[])[1]||'';
+          let title=cwText(titleTag)||cwText(titleAttr)||cwText(alt);
+          if(!title||/^\d{1,2}:\d{2}(:\d{2})?$/.test(title))
+            title=cwText(slugTitle.replace(/[-_]+/g,' '));
+          if(requireMatch&&!modelSlug){
+            const nn=normName(name);
+            const hay=normName(title+' '+slugTitle);
+            if(nn.length<4||!hay.includes(nn))continue; // not provably hers
+          }
+          const imgUrls=[];
+          for(const im of inner.matchAll(/<img\b([^>]*)>/gi)){
+            for(const attr of ['data-original','data-src','data-lazy','src']){
+              const v=(im[1].match(new RegExp(attr+'=["\']([^"\']+)["\']','i'))||[])[1];
+              if(v)imgUrls.push(v);
+            }
+          }
+          const thumb=cwAbs(imgUrls.find(u=>!/logo|placeholder|blank|avatar|sprite|icon|no[-_]?thumb/i.test(u))||'');
+          const durM=inner.match(/class=["'][^"']*duration[^"']*["'][^>]*>\s*(\d{1,3}:\d{2}(?::\d{2})?)/i)||
+            cwText(inner).match(/\b(\d{1,3}:\d{2}(?::\d{2})?)\b/);
+          const prev=byId.get(id)||{id,url,title:'',thumb:'',duration:''};
+          if(title&&title.length>prev.title.length)prev.title=title;
+          if(thumb&&!prev.thumb)prev.thumb=thumb;
+          if(durM&&!prev.duration)prev.duration=durM[1];
+          byId.set(id,prev);
+        }
+        // No incomplete cards: a video needs a real thumb and title.
+        return [...byId.values()].filter(v=>v.thumb&&v.title);
+      };
+      const cwMergeVideos=(list,into,sourceName,cap)=>{
+        let truncated=false;
+        for(const v of list){
+          if(into.has(v.id))continue;
+          if(into.size>=cap){truncated=true;break;}
+          into.set(v.id,Object.assign({},v,{sourceName}));
+        }
+        return truncated;
+      };
       const cwParseModel=(html,expected,status)=>{
         const h=String(html||'');
-        if(status===404)return {state:'missing'};
+        if(status===404)return {state:'missing',videos:[]};
         const canon=(h.match(/<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']+)["']/i)||
           h.match(/<meta[^>]+property=["']og:url["'][^>]*content=["']([^"']+)["']/i)||[])[1]||'';
         const cm=canon.match(/\/models\/([^/?#]+)/);
@@ -903,25 +974,14 @@
           ((h.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)||[])[1]||'').replace(/<[^>]+>/g,' ');
         const exp=normName(expected);
         const identity=(slug&&normName(slug)===exp)||normName(head).includes(exp);
-        if(!identity)return {state:'missing'};
-        const vids=new Set();
-        for(const m of h.matchAll(/\/videos\/(\d+)\//g))vids.add(m[1]);
-        if(!vids.size)return {state:'zero',slug:slug||expected};
-        let thumb='';
-        const og=(h.match(/<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i)||[])[1]||'';
-        const imgs=[...h.matchAll(/<img[^>]+(?:src|data-src|data-lazy)=["']([^"']+)["']/gi)].map(m=>m[1])
-          .filter(u=>!/logo|placeholder|blank|avatar|sprite|icon/i.test(u));
-        thumb=imgs.find(u=>/videos_screenshots/i.test(u))||og||imgs[0]||'';
-        if(thumb.startsWith('//'))thumb='https:'+thumb;
-        else if(thumb.startsWith('/'))thumb=CW_ORIGIN+thumb;
-        const desc=(h.match(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']+)["']/i)||[])[1]||'';
-        const totalM=(head+' '+desc).match(/\b([\d][\d,]*)\s+videos?\b/i);
-        const total=totalM?parseInt(totalM[1].replace(/,/g,''),10):0;
-        const more=!!(slug&&new RegExp('/models/'+slug.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'/2(?:[/?#"\']|$)').test(h))||
-          /<a[^>]+rel=["']next["']/i.test(h);
-        return {state:'found',slug:slug||expected,thumb,
-          videoCount:total>=vids.size?total:vids.size,
-          moreVideos:total>=vids.size?false:more};
+        if(!identity)return {state:'missing',videos:[]};
+        slug=slug||expected;
+        const videos=cwParseVideos(h,expected,false,slug);
+        const pageNums=[...h.matchAll(new RegExp('/models/'+slug.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'/(\\d+)(?:[/?#"\\\']|$)','g'))]
+          .map(x=>parseInt(x[1],10)).filter(n=>n>1);
+        const nextPage=pageNums.length?Math.min(...pageNums):0;
+        if(!videos.length)return {state:'zero',slug,videos:[],nextPage};
+        return {state:'found',slug,videos,nextPage};
       };
       const cwFindModelSlug=(html,name)=>{
         const junk=/^(camwhores|camgirlfinder|chaturbate|stripchat|bongacams|myfreecams|camsoda|livejasmin|flirt4free|streamate|imlive|xlovecam|jerkmate|models|videos|video|premium|login|signup|search|tags|categories|home|new|top|popular|upload|members|channels|playlists|albums|photos|live|cams|pornstars|amateurs|verified|all|contact|english|deutsch|persons|schedule|finished|trap)$/i;
@@ -960,19 +1020,50 @@
           }
           throw err;})();
       };
+      const cwModelVideos=async(slug,name,first)=>{
+        const into=new Map();let truncated=false;
+        let parsed=first;
+        for(let page=1;page<=CW_MAX_PAGES;page++){
+          if(page>1){
+            await new Promise(res=>setTimeout(res,600));
+            const r=await cwFetch(CW_ORIGIN+'/models/'+encodeURIComponent(slug)+'/'+page+'/');
+            parsed=cwParseModel(r.text,slug,r.status);
+            if(parsed.state!=='found')break;
+          }
+          if(cwMergeVideos(parsed.videos||[],into,name,CW_MAX_PER_NAME))truncated=true;
+          if(into.size>=CW_MAX_PER_NAME){if(parsed.nextPage)truncated=true;break;}
+          if(!parsed.nextPage)break;
+          if(page===CW_MAX_PAGES)truncated=true;
+        }
+        return {videos:[...into.values()],truncated};
+      };
       const cwCheckName=async name=>{
         const slug0=name.toLowerCase();
         let r=await cwFetch(CW_ORIGIN+'/models/'+encodeURIComponent(slug0)+'/');
         let parsed=cwParseModel(r.text,name,r.status);
-        if(parsed.state!=='missing')return parsed;
+        if(parsed.state==='found'){
+          const got=await cwModelVideos(parsed.slug,name,parsed);
+          return {state:'found',videos:got.videos,truncated:got.truncated};
+        }
+        // Exact slug missed or has no videos: site search may hold her
+        // videos directly and/or resolve the slug spelling.
         await new Promise(res=>setTimeout(res,600));
         r=await cwFetch(CW_ORIGIN+'/search/'+encodeURIComponent(name)+'/');
+        const into=new Map();let truncated=false;
+        if(cwMergeVideos(cwParseVideos(r.text,name,true),into,name,CW_MAX_PER_NAME))truncated=true;
         const slug=cwFindModelSlug(r.text,name);
-        if(!slug||normName(slug)===normName(slug0))return {state:'missing'};
-        await new Promise(res=>setTimeout(res,600));
-        r=await cwFetch(CW_ORIGIN+'/models/'+encodeURIComponent(slug)+'/');
-        parsed=cwParseModel(r.text,slug,r.status);
-        return parsed.state==='found'?parsed:{state:parsed.state};
+        if(slug&&normName(slug)!==normName(slug0)){
+          await new Promise(res=>setTimeout(res,600));
+          const mr=await cwFetch(CW_ORIGIN+'/models/'+encodeURIComponent(slug)+'/');
+          const mp=cwParseModel(mr.text,slug,mr.status);
+          if(mp.state==='found'){
+            const got=await cwModelVideos(mp.slug,name,mp);
+            if(got.truncated)truncated=true;
+            if(cwMergeVideos(got.videos,into,name,CW_MAX_PER_NAME))truncated=true;
+          }
+        }
+        if(into.size)return {state:'found',videos:[...into.values()],truncated};
+        return {state:parsed.state==='zero'?'zero':'missing',videos:[],truncated:false};
       };
       const expandResults=async()=>{
         if(/^\/models\//.test(location.pathname)&&!location.hash){const first=[...document.querySelectorAll('a,img,div')].find(e=>e.getClientRects().length&&e.querySelector&&e.querySelector('img'));if(first)first.click();location.hash='1';await new Promise(r=>setTimeout(r,2500));}
@@ -996,14 +1087,15 @@
           status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
         if(panel)panel.remove();
         panel=document.createElement('div');
-        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #38bdf8;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(880px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #38bdf8;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
-        const title=document.createElement('b');title.textContent='كل أسمائها على CamWhores v'+RT_VERSION;title.style.color='#38bdf8';
+        const title=document.createElement('b');title.textContent='فيديوهاتها على CamWhores v'+RT_VERSION;title.style.color='#38bdf8';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
         head.append(title,close);panel.appendChild(head);
         const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');panel.appendChild(prog);
-        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#38bdf8;margin:14px 0 6px';panel.appendChild(ph);
-        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';panel.appendChild(grid);
+        const capNote=document.createElement('div');capNote.style.cssText='display:none;margin-top:6px;color:#fbbf24;font-size:12px';panel.appendChild(capNote);
+        const ph=document.createElement('h3');ph.textContent='الفيديوهات';ph.style.cssText='color:#38bdf8;margin:14px 0 6px';panel.appendChild(ph);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px';panel.appendChild(grid);
         document.body.appendChild(panel);
         let stopped=false;
         const finishBtn=()=>{btn.disabled=false;btn.textContent='ابحث في CamWhores';};
@@ -1011,20 +1103,23 @@
         const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
         document.addEventListener('mousedown',outsideClose,true);
         close.onclick=closePanel;
-        const found=new Map();let done=0,failed=0,lastErr='';
+        const found=new Map();let done=0,failed=0,lastErr='',truncated=false;
+        const showCap=()=>{if(!truncated)return;capNote.style.display='block';
+          capNote.textContent='اتعرض أول '+CW_MAX_PER_NAME+' فيديو لكل اسم ('+CW_MAX_PAGES+' صفحات بالكتير) وبحد أقصى '+CW_MAX_TOTAL+' فيديو في اللوحة.';};
         const renderCard=rec=>{
-          let a=grid.querySelector('[data-name="'+CSS.escape(rec.slug)+'"]');
-          if(!a){
-            a=document.createElement('a');a.dataset.name=rec.slug;a.target='_blank';a.rel='noopener noreferrer';
-            a.href=CW_ORIGIN+'/models/'+encodeURIComponent(rec.slug)+'/';
-            a.style.cssText='display:flex;flex-direction:column;direction:ltr;gap:6px;padding:6px;color:#eee;text-decoration:none;border:1px solid #222;border-radius:8px;font-size:14px;background:#141414';
-            a.innerHTML='<div style="position:relative;width:100%;height:118px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block"></div><span class="rt-cap" style="word-break:break-word"></span>';
-            grid.appendChild(a);
-          }
-          const im=a.querySelector('img'),cap=a.querySelector('.rt-cap');
-          if(rec.thumb&&im.dataset.src!==rec.thumb){im.dataset.src=rec.thumb;im.onerror=()=>{im.style.display='none';};im.src=rec.thumb;}
-          if(!rec.thumb)im.style.display='none';
-          cap.textContent=rec.slug+'  ('+[...rec.aliases].join('، ')+') — '+rec.videoCount+(rec.moreVideos?'+':'')+' فيديو';
+          if(grid.querySelector('[data-video="'+CSS.escape(rec.id)+'"]'))return;
+          const a=document.createElement('a');a.dataset.video=rec.id;a.target='_blank';a.rel='noopener noreferrer';
+          a.href=rec.url;
+          a.style.cssText='display:flex;flex-direction:column;direction:ltr;gap:6px;padding:6px;color:#eee;text-decoration:none;border:1px solid #222;border-radius:8px;font-size:13px;background:#141414';
+          a.innerHTML='<div style="position:relative;width:100%;height:104px;overflow:hidden;border-radius:5px;background:#222"><img loading="lazy" referrerpolicy="no-referrer" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block"><span class="rt-dur" style="position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.82);color:#fff;border-radius:4px;padding:1px 5px;font-size:11px;font-weight:700"></span></div><span class="rt-vtitle" style="word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden"></span><span class="rt-src" style="color:#8a8a8a;font-size:11px;word-break:break-word"></span>';
+          const im=a.querySelector('img');
+          im.onerror=()=>{a.remove();};
+          im.src=rec.thumb;
+          const dur=a.querySelector('.rt-dur');
+          if(rec.duration)dur.textContent=rec.duration;else dur.remove();
+          a.querySelector('.rt-vtitle').textContent=rec.title;
+          a.querySelector('.rt-src').textContent=rec.sourceName;
+          grid.appendChild(a);
         };
         btn.textContent='بيبحث في CamWhores… 0/'+names.length;
         for(const name of names){
@@ -1032,28 +1127,28 @@
           if(done)await new Promise(r=>setTimeout(r,900));
           if(stopped)return;
           try{
-            let parsed;
-            try{parsed=await cwCheckName(name);}
-            catch(e){await new Promise(r=>setTimeout(r,2500));parsed=await cwCheckName(name);}
-            if(parsed.state==='found'&&parsed.videoCount>0){
-              const key=normName(parsed.slug);
-              let rec=found.get(key);
-              if(!rec){rec={slug:parsed.slug,thumb:parsed.thumb||'',videoCount:parsed.videoCount,moreVideos:!!parsed.moreVideos,aliases:new Set()};found.set(key,rec);}
-              rec.aliases.add(name);
-              if(parsed.thumb&&!rec.thumb)rec.thumb=parsed.thumb;
-              renderCard(rec);
+            let got;
+            try{got=await cwCheckName(name);}
+            catch(e){await new Promise(r=>setTimeout(r,2500));got=await cwCheckName(name);}
+            if(got.truncated)truncated=true;
+            for(const v of got.videos||[]){
+              if(found.has(v.id))continue;
+              if(found.size>=CW_MAX_TOTAL){truncated=true;break;}
+              found.set(v.id,v);renderCard(v);
             }
+            showCap();
           }catch(e){failed++;lastErr=String(e&&e.message||e);}
           done++;
           if(stopped)return;
           btn.textContent='بيبحث في CamWhores… '+done+'/'+names.length;
-          prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+found.size+' حساب على CamWhores'+
+          prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+found.size+' فيديو على CamWhores'+
             (failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
         }
-        prog.textContent='خلص: '+found.size+' حساب على CamWhores من '+names.length+' اسم'+
+        prog.textContent='خلص: '+found.size+' فيديو على CamWhores من '+names.length+' اسم'+
           (failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+        showCap();
         if(!found.size){const d=document.createElement('div');
-          d.textContent=failed?'البحث اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات على CamWhores للأسماء دي.';
+          d.textContent=failed?'البحث اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش فيديوهات على CamWhores للأسماء دي.';
           grid.appendChild(d);}
         document.removeEventListener('mousedown',outsideClose,true);
         finishBtn();
