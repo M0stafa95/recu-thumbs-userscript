@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.90
+// @version      4.9.91
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -22,9 +22,10 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.90';
+  const RT_VERSION='4.9.91';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
+  const IS_CAMWHORES = /(^|\.)camwhores\.tv$/i.test(location.hostname); // collect button only; name menu stays CamGirlFinder-only
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
@@ -574,7 +575,8 @@
   }
 
   // CamGirlFinder: receive frame captured by Camera button, upload + search.
-  if (IS_CAMGIRL) {
+  // CamWhores: collect button/panel only (frame receive stays CamGirlFinder).
+  if (IS_CAMGIRL || IS_CAMWHORES) {
     const status = m => {
       const show = () => {
         let t = document.getElementById('fcf-auto-status');
@@ -718,7 +720,43 @@
         }
         return {distance,gender,trap};
       };
+      // CamWhores collect: names exactly as shown, from visible
+      // /models/<name>/ links in the results only. Tags, categories,
+      // uploaders (/members/), header/nav/footer/sidebar links and
+      // platform/UI words are never searched; no variants generated.
+      const camwhoresNamesFromLinks=(links,pathname)=>{
+        const junk=/^(camwhores|camgirlfinder|chaturbate|stripchat|bongacams|myfreecams|camsoda|livejasmin|flirt4free|streamate|imlive|xlovecam|jerkmate|models|videos|video|premium|login|signup|sign-up|search|tags|categories|category|home|new|top|popular|upload|members|channels|playlists|albums|photos|live|cams|pornstars|amateurs|verified|all|contact|english|deutsch|persons|schedule|finished|trap)$/i;
+        const out=[],seen=new Set();
+        const add=raw=>{
+          let n=String(raw||'').trim();
+          try{n=decodeURIComponent(n);}catch(e){}
+          if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!/[A-Za-z]/.test(n)||junk.test(n))return;
+          const key=normName(n);
+          if(seen.has(key)||out.length>=60)return;
+          seen.add(key);out.push(n);
+        };
+        const cur=String(pathname||'').match(/^\/models\/([^/?#]+)/);
+        if(cur)add(cur[1]); // model page: her own name first
+        (links||[]).forEach(l=>{
+          if(!l||l.visible===false||l.excluded)return;
+          let u;try{u=new URL(l.href,'https://www.camwhores.tv');}catch(e){return;}
+          if(!/(^|\.)camwhores\.tv$/i.test(u.hostname))return;
+          const m=u.pathname.match(/^\/models\/([^/?#]+)/);
+          if(m)add(m[1]);
+        });
+        return out;
+      };
+      const camwhoresCandidates=()=>{
+        const links=[...document.querySelectorAll('a[href*="/models/"]')].map(a=>({
+          href:a.href,
+          visible:isVisible(a)&&a.getClientRects().length>0,
+          excluded:!!(a.closest&&a.closest('header,nav,footer,aside,[class*="sidebar"],[id*="sidebar"],[class*="top-models"],[id*="top-models"]'))
+        }));
+        const names=camwhoresNamesFromLinks(links,location.pathname);
+        return {names,thumbs:{},total:names.length,excluded:0,anchor:names[0]||null};
+      };
       const resultCandidates=()=>{
+        if(IS_CAMWHORES)return camwhoresCandidates();
         const byName=new Map();
         document.querySelectorAll('a[href*="/models/"],a[data-rt-name]').forEach(a=>{
           const m=(a.getAttribute('href')||'').match(/\/models\/[^/]+\/([^/?#]+)/);
@@ -769,7 +807,7 @@
       const collect=async btn=>{
         const picked=resultCandidates();
         const names=picked.names;
-        if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
+        if(!names.length){btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
         btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
         if(panel)panel.remove();
         panel=document.createElement('div');
@@ -886,10 +924,10 @@
 
       const collectInPage=async btn=>{
         if(btn.disabled)return;
-        btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
-        if(/^\/models\//.test(location.pathname)&&!location.hash){const first=[...document.querySelectorAll('a,img,div')].find(e=>e.getClientRects().length&&e.querySelector&&e.querySelector('img'));if(first)first.click();location.hash='1';await new Promise(r=>setTimeout(r,2500));}
-        // Expand Show more so collect covers extra results too.
-        for(let i=0;i<10;i++){
+        btn.disabled=true;btn.textContent=IS_CAMGIRL?'بيفتح باقي النتائج…':'بيجمع…';
+        if(IS_CAMGIRL&&/^\/models\//.test(location.pathname)&&!location.hash){const first=[...document.querySelectorAll('a,img,div')].find(e=>e.getClientRects().length&&e.querySelector&&e.querySelector('img'));if(first)first.click();location.hash='1';await new Promise(r=>setTimeout(r,2500));}
+        // Expand Show more so collect covers extra results too (CamGirlFinder only).
+        for(let i=0;i<(IS_CAMGIRL?10:0);i++){
           const more=[...document.querySelectorAll('button,a,div,span')].find(e=>/^▶?\s*Show more results$/i.test((e.textContent||'').trim())&&e.getClientRects().length);
           if(!more)break;
           more.click();
@@ -961,8 +999,20 @@
           }
         },700);
       };
+      let mountCheckAt=0,mountTimer=0;
       const mount=()=>{
-        if(!(/^\/(jobs|models)\//.test(location.pathname))||document.getElementById('rt-collect-all')||!document.body)return;
+        if(!document.body)return;
+        if(IS_CAMWHORES){
+          // No button on pages with no result names; recheck as results
+          // load, throttled so page mutations cannot spin the scan.
+          const now=Date.now();
+          if(now-mountCheckAt<800){clearTimeout(mountTimer);mountTimer=setTimeout(mount,850);return;}
+          mountCheckAt=now;
+          const has=camwhoresCandidates().names.length>0;
+          const old=document.getElementById('rt-collect-all');
+          if(!has){if(old)old.remove();return;}
+          if(old)return;
+        }else if(!(/^\/(jobs|models)\//.test(location.pathname))||document.getElementById('rt-collect-all'))return;
         const btn=document.createElement('button');btn.id='rt-collect-all';btn.type='button';
         btn.textContent='اجمع كل أسمائها وحساباتها';
         btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#ffb300;color:#111;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
@@ -975,6 +1025,7 @@
     const waitFor = async (fn, ms) => { const t0 = Date.now();
       while (Date.now() - t0 < (ms || 15000)) { const v = fn(); if (v) return v; await sleep(200); } return null; };
     (async () => {
+      if (!IS_CAMGIRL) return; // frame upload/search is CamGirlFinder-only
       const expectFrame = /rtframe=1/.test(location.hash || '');
       const readStored = () => { try { return (window.__rtGM && window.__rtGM.get) ? window.__rtGM.get('fcf_frame', null) : (typeof GM_getValue === 'function' ? GM_getValue('fcf_frame', null) : null); } catch (e) { return null; } };
       let stored = readStored();
