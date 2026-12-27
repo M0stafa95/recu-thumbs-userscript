@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.94
+// @version      4.9.95
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,11 +24,21 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.94';
+  const RT_VERSION='4.9.95';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
   const sleep = ms => new Promise(r => setTimeout(r, ms)); // before CamGirl: waitFor uses it (TDZ broke upload/search)
+  // Cloudflare periodic check (Mostafa 2026-12-27: collect kept
+  // finishing short, 5 names lost to http 403): a blocked reply is
+  // "not checked yet", never "account does not exist". Detection
+  // covers block statuses and challenge pages served with a
+  // success-looking status. We never solve the check ourselves;
+  // collect pauses, he solves it in the site tab, then only the
+  // unchecked names are retried.
+  const RT_CHALLENGE_RE=/just a moment|verify you are human|checking your browser|verifying your connection|establishing a secure connection|security check|attention required|challenges\.cloudflare\.com|cf-challenge|cdn-cgi\/challenge-platform/i;
+  const rtIsBlocked=(status,text)=>status===403||status===429||status===503||RT_CHALLENGE_RE.test(String(text||'').slice(0,20000));
+  const RT_MAX_RESUME=3;
   if (window.__thumbsNamesGeneral) return;
   window.__thumbsNamesGeneral = true;
 
@@ -314,12 +324,23 @@
           }
           return '';
         };
-        const seen=new Map();let done=0,failed=0,lastErr='';
-        const publish=finished=>gmSet('rt-collect-result',JSON.stringify({
-          id:job.id,done,total:names.length,failed,lastErr,finished:!!finished,
+        const seen=new Map();let done=0,failed=0,lastErr='',missing=0,blocked=false;
+        const unchecked=[];const pendingCounts=new Map();
+        const paceMs=job.paceMs||1200; // slower after a block (resume jobs)
+        const publish=(finished,paused)=>gmSet('rt-collect-result',JSON.stringify({
+          id:job.id,done,total:names.length,failed,lastErr,missing,blocked,
+          unchecked:[...unchecked],pendingCounts:[...pendingCounts.values()],
+          paused:!!paused,finished:!!finished,
           rows:[...seen.values()].map(r=>({name:r.name,thumb:r.thumb,aliases:[...r.aliases],
             videoCount:r.videoCount||0,moreVideos:!!r.moreVideos,counted:!!r.counted}))
         }));
+        const rtFetch=async url=>{
+          const r=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+          const text=await r.text();
+          if(rtIsBlocked(r.status,text)){const e=new Error('http '+r.status);e.rtBlocked=true;throw e;}
+          if(!r.ok)throw new Error('http '+r.status);
+          return text;
+        };
         publish(false);
         if(job.mode==='thumb'){
           // Fast path for selection card: one likes fetch per name,
@@ -338,12 +359,43 @@
           }));
           publish(true);return;
         }
-        for(const name of names){
-          if(done)await new Promise(r=>setTimeout(r,1200));
+        // Count/thumb for one found account. A block (or any failure)
+        // leaves it in pendingCounts for the resume job instead of
+        // being swallowed silently.
+        const countAccount=async rec=>{
           try{
-            const r=await fetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name),{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
-            if(!r.ok)throw new Error('http '+r.status);
-            const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+            await new Promise(res=>setTimeout(res,Math.min(paceMs,900)));
+            const ld=new DOMParser().parseFromString(
+              await rtFetch(ORIGIN+'/performer/'+encodeURIComponent(rec.name)+'/likes'),'text/html');
+            const vids=new Set();
+            ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
+              const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)vids.add(vm[1]);
+              if(!rec.thumb)rec.thumb=thumbOf(a);
+            });
+            rec.videoCount=vids.size;
+            rec.moreVideos=vids.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
+            rec.counted=true;pendingCounts.delete(norm(rec.name));publish(false);
+          }catch(e){
+            pendingCounts.set(norm(rec.name),{name:rec.name,aliases:[...rec.aliases]});
+            lastErr=String(e&&e.message||e);
+            if(e&&e.rtBlocked)throw e;
+          }
+        };
+        // Resume jobs first finish counts left pending by a block.
+        for(const pc of job.countNames||[]){
+          let rec=seen.get(norm(pc.name));
+          if(!rec){rec={name:pc.name,thumb:'',aliases:new Set(pc.aliases||[])};seen.set(norm(pc.name),rec);}
+          (pc.aliases||[]).forEach(a=>rec.aliases.add(a));
+          if(rec.counted)continue;
+          try{await countAccount(rec);}
+          catch(e){blocked=true;unchecked.push(...names);publish(false,true);return;}
+        }
+        for(let i=0;i<names.length;i++){
+          const name=names[i];
+          if(done||i)await new Promise(r=>setTimeout(r,paceMs));
+          try{
+            const doc=new DOMParser().parseFromString(
+              await rtFetch(ORIGIN+'/performers/page/1/type:all/period:all/search:'+encodeURIComponent(name)),'text/html');
             const local=new Map();
             doc.querySelectorAll('a[href*="/performer/"]').forEach(a=>{
               const m=(a.getAttribute('href')||'').match(/\/performer\/([^/?#]+)/);if(!m)return;
@@ -351,33 +403,28 @@
               if(!/^[A-Za-z0-9_.-]{2,45}$/.test(n)||!close(n,name)||local.has(norm(n)))return;
               local.set(norm(n),{name:n,thumb:thumbOf(a)});
             });
+            if(!local.size)missing++; // checked, really not there
             for(const x of [...local.values()].slice(0,4)){
               let rec=seen.get(norm(x.name));
               if(!rec){rec={name:x.name,thumb:x.thumb,aliases:new Set()};seen.set(norm(x.name),rec);}
               rec.aliases.add(name);if(x.thumb&&!rec.thumb)rec.thumb=x.thumb;
               publish(false);
-              if(!rec.counted){
-                try{
-                  await new Promise(res=>setTimeout(res,900));
-                  const lr=await fetch(ORIGIN+'/performer/'+encodeURIComponent(x.name)+'/likes',{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
-                  if(lr.ok){
-                    const ld=new DOMParser().parseFromString(await lr.text(),'text/html');
-                    const vids=new Set();
-                    ld.querySelectorAll('a[href*="/video/"]').forEach(a=>{
-                      const vm=(a.getAttribute('href')||'').match(/\/video\/([^/?#]+)/);if(vm)vids.add(vm[1]);
-                      if(!rec.thumb)rec.thumb=thumbOf(a);
-                    });
-                    rec.videoCount=vids.size;
-                    rec.moreVideos=vids.size>=36&&!!ld.querySelector('a[href*="page:2"],a[href*="/page/2"],a[rel="next"]');
-                    rec.counted=true;publish(false);
-                  }
-                }catch(e){}
-              }
+              if(!rec.counted)await countAccount(rec);
             }
-          }catch(e){failed++;lastErr=String(e&&e.message||e);}
+          }catch(e){
+            lastErr=String(e&&e.message||e);
+            if(e&&e.rtBlocked){
+              // Pause here: this name and everything after it are
+              // unchecked, not missing. Panel offers verify+resume.
+              blocked=true;unchecked.push(name,...names.slice(i+1));
+              publish(false,true);return;
+            }
+            failed++;
+          }
           done++;publish(false);
         }
-        publish(true);
+        // Pending counts alone also pause for a resume retry.
+        publish(!pendingCounts.size,pendingCounts.size>0);
       };
       setInterval(()=>{
         gmSet('rt-collect-heartbeat',String(Date.now()));
@@ -1265,6 +1312,11 @@
         openBtn.style.cssText='display:none;margin-top:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
         openBtn.onclick=()=>{window.open(ORIGIN+'/','_blank');note.textContent='سيب تاب الموقع مفتوح وارجع هنا، النتائج هتظهر في الكارت ده.';openBtn.style.display='none';};
         panel.appendChild(openBtn);
+        const verifyBtn=document.createElement('button');verifyBtn.type='button';verifyBtn.textContent='افتح تاب الموقع وحل التحقق';
+        verifyBtn.style.cssText='display:none;margin-top:8px;margin-inline-end:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+        const resumeBtn=document.createElement('button');resumeBtn.type='button';resumeBtn.textContent='كمّل';
+        resumeBtn.style.cssText='display:none;margin-top:8px;background:#38bdf8;color:#082f49;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+        panel.append(verifyBtn,resumeBtn);
         const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
         const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';panel.appendChild(grid);
         document.body.appendChild(panel);
@@ -1278,14 +1330,25 @@
         }
         const closeWorker=()=>{if(workerViaBridge){try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}workerViaBridge=false;}
           if(workerWin&&!workerWin.closed)workerWin.close();};
-        gmSet('rt-collect-job',JSON.stringify({id,names,ts:Date.now()}));
         btn.disabled=true;btn.textContent='بيجمع…';
-        let stopped=false,started=Date.now();
-        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        let stopped=false;
+        const rowsMap=new Map();
+        let checkedTotal=0,missingTotal=0,attempts=0,timer=null;
+        let pendingUnchecked=[],pendingCounts=[];
+        const closePanel=()=>{stopped=true;if(timer)clearInterval(timer);panel.remove();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
         const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
         document.addEventListener('mousedown',outsideClose,true);
         close.onclick=closePanel;
         const renderRow=rec=>{
+          const key=String(rec.name||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+          const prev=rowsMap.get(key);
+          const merged=prev?Object.assign({},prev,rec,{
+            thumb:rec.thumb||prev.thumb,
+            aliases:[...new Set([...(prev.aliases||[]),...(rec.aliases||[])])],
+            counted:!!(rec.counted||prev.counted),
+            videoCount:rec.counted?rec.videoCount:prev.videoCount,
+            moreVideos:rec.counted?rec.moreVideos:prev.moreVideos}):rec;
+          rowsMap.set(key,merged);rec=merged;
           let a=grid.querySelector('[data-name="'+CSS.escape(rec.name)+'"]');
           if(!a){
             a=document.createElement('a');a.dataset.name=rec.name;a.target='_blank';a.rel='noopener noreferrer';
@@ -1298,22 +1361,67 @@
           if(rec.thumb&&im.dataset.src!==rec.thumb){im.dataset.src=rec.thumb;im.src=rec.thumb;}
           cap.textContent=rec.name+'  ('+(rec.aliases||[]).join('، ')+')'+(rec.counted?' — '+rec.videoCount+(rec.moreVideos?'+':'')+' فيديو':'');
         };
-        const timer=setInterval(()=>{
-          if(stopped){clearInterval(timer);return;}
-          note.style.display='none';openBtn.style.display='none';
-          let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
-          if(!res||res.id!==id)return;
-          (res.rows||[]).forEach(renderRow);
-          prog.textContent=res.finished
-            ?'خلص: '+(res.rows||[]).length+' حساب موجود في الموقع من '+res.total+' اسم'+(res.failed?' — فشل '+res.failed+' طلب'+(res.lastErr?' (آخر خطأ: '+res.lastErr+')':''):'')
-            :'اتفحص '+res.done+'/'+res.total+' اسم — لقينا '+(res.rows||[]).length+' حساب موجود في الموقع'+(res.failed?' — فشل '+res.failed+' طلب':'');
-          if(res.finished){
-            clearInterval(timer);
-            closeWorker();
-            if(!(res.rows||[]).length){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
-            btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
-          }
-        },700);
+        const summary=(uncheckedCount,pendingCount)=>
+          'لقينا '+rowsMap.size+' حساب موجود في الموقع من '+names.length+' اسم'+
+          ' — غير موجود '+missingTotal+
+          (uncheckedCount?' — لسه ما اتفحصش '+uncheckedCount+' اسم بسبب التحقق':'')+
+          (pendingCount?' — عدد/صورة ناقصة لـ'+pendingCount+' حساب':'');
+        const startJob=(jobNames,countNames)=>{
+          const jobId='job'+Date.now()+'-'+attempts;
+          // Slower pacing after a block so the check is not re-triggered.
+          const paceMs=attempts?2500+attempts*1500:1200;
+          gmSet('rt-collect-result','');
+          gmSet('rt-collect-job',JSON.stringify({id:jobId,names:jobNames,countNames:countNames||[],paceMs,ts:Date.now()}));
+          btn.disabled=true;btn.textContent='بيجمع…';
+          timer=setInterval(()=>{
+            if(stopped){clearInterval(timer);return;}
+            let res=null;try{res=JSON.parse(gmGet('rt-collect-result')||'null');}catch(e){}
+            if(!res||res.id!==jobId)return;
+            (res.rows||[]).forEach(renderRow);
+            if(!res.finished&&!res.paused){
+              const checked=checkedTotal+(res.done||0);
+              prog.textContent='اتفحص '+checked+'/'+names.length+' اسم — '+summary(names.length-checked,(res.pendingCounts||[]).length);
+              return;
+            }
+            clearInterval(timer);timer=null;
+            checkedTotal+=res.done||0;missingTotal+=res.missing||0;
+            pendingUnchecked=res.unchecked||[];pendingCounts=res.pendingCounts||[];
+            const left=pendingUnchecked.length,pend=pendingCounts.length;
+            if(res.finished&&!left&&!pend){
+              prog.textContent='خلص: '+summary(0,0);
+              note.style.display='none';verifyBtn.style.display='none';resumeBtn.style.display='none';
+              closeWorker();
+              if(!rowsMap.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
+              btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+              return;
+            }
+            // Paused by the site check: keep the worker tab, show
+            // verify + resume, never call this finished.
+            prog.textContent='وقفنا: '+summary(left,pend);
+            if(attempts<RT_MAX_RESUME){
+              note.textContent='الموقع طالب تحقق دلوقتي، فوقفنا البحث بدل ما نكمل ناقص. افتح تاب الموقع وحل التحقق بنفسك، وبعدين اضغط «كمّل» وهنعيد اللي لسه ما اتفحصش بس.';
+              note.style.display='block';verifyBtn.style.display='inline-block';resumeBtn.style.display='inline-block';
+              btn.disabled=true;btn.textContent='بيجمع… واقف للتحقق';
+            }else{
+              note.textContent='جرّبنا الاستكمال '+RT_MAX_RESUME+' مرات والموقع لسه بيحجب. اللي فوق ده اللي اتفحص فعلًا، والباقي لسه ما اتفحصش.';
+              note.style.display='block';verifyBtn.style.display='none';resumeBtn.style.display='none';
+              closeWorker();
+              btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+            }
+          },700);
+        };
+        verifyBtn.onclick=()=>{
+          try{window.open(ORIGIN+'/','_blank');}catch(e){}
+          note.textContent='حل التحقق في تاب الموقع، وبعدين ارجع هنا واضغط «كمّل».';
+        };
+        resumeBtn.onclick=()=>{
+          if(attempts>=RT_MAX_RESUME)return;
+          attempts++;
+          note.style.display='none';verifyBtn.style.display='none';resumeBtn.style.display='none';
+          prog.textContent='بنكمّل اللي لسه ما اتفحصش بس…';
+          startJob(pendingUnchecked,pendingCounts);
+        };
+        startJob(names,[]);
       };
       const mount=()=>{
         if(!(/^\/(jobs|models)\//.test(location.pathname))||!document.body)return;
