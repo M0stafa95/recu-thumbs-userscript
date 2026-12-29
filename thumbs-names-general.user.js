@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.95
+// @version      4.9.96
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,7 +24,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.95';
+  const RT_VERSION='4.9.96';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
@@ -55,8 +55,17 @@
   const CW_MAX_PAGES=3;        // model pages per name
   const CW_MAX_PER_NAME=90;    // videos per name
   const CW_MAX_TOTAL=600;      // videos shown in the panel
-  const CW_FETCH_MS=12000;     // hard timeout per request
-  const CW_NAME_MS=35000;      // hard budget per name
+  const CW_FETCH_MS=12000;     // first timeout per request
+  const CW_FETCH_RETRY_MS=[20000,30000]; // longer timeouts on retry
+  const CW_NAME_MS=90000;      // hard budget per name incl. retries
+  const CW_MAX_AUTO_RESUME=3;  // worker restarts on stalled progress
+  // Resume decision (Mostafa 2026-12-29: a run stopped at 5/13 names
+  // still said done): done only when nothing remains; a stalled run
+  // auto-resumes the remaining names a limited number of times,
+  // then stops explicitly with a resume-remaining button.
+  const cwResumeDecision=(remaining,early,autoResumes)=>
+    !remaining?'done':early?'early-stop':
+    autoResumes<CW_MAX_AUTO_RESUME?'auto-resume':'stopped';
   const cwNorm=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]/g,'');
   const cwSim=(a,b)=>{a=cwNorm(a);b=cwNorm(b);if(!a||!b)return 0;if(a===b)return 1;
     let d=0;const m=Math.min(a.length,b.length);
@@ -218,17 +227,25 @@
     // Worker only: no button, no panel, no page changes here.
     const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
     const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
-    const cwFetchSameOrigin=async url=>{
+    // CW-WORKER-BEGIN (lifted by tests/test-cw-reliability-panels.js)
+    const cwFetchSameOrigin=async(url,onRetry)=>{
+      // Timed-out / network requests retry a limited number of
+      // times with a longer timeout and growing backoff (Mostafa
+      // 2026-12-29: the button failed too often on one timeout).
+      // Each retry reports activity so the panel does not mistake
+      // a slow name for a dead worker.
+      const timeouts=[CW_FETCH_MS,...CW_FETCH_RETRY_MS];
       let err;
-      for(let attempt=0;attempt<2;attempt++){
+      for(let attempt=0;attempt<timeouts.length;attempt++){
         try{
           const r=await fetch(url,{credentials:'same-origin',
             headers:{'Accept':'text/html,application/xhtml+xml'},
-            signal:AbortSignal.timeout(CW_FETCH_MS)});
+            signal:AbortSignal.timeout(timeouts[attempt])});
           const text=await r.text();
           if(r.status===403||r.status===429||r.status>=500){
             err=new Error('http '+r.status);
-            if((r.status===429||r.status===503)&&attempt===0){await sleep(2500);continue;}
+            if((r.status===429||r.status===503)&&attempt<timeouts.length-1){
+              await sleep(1500*(attempt+1));if(onRetry)onRetry();continue;}
             throw err;
           }
           if(/Security Check|Verifying your connection|Establishing a secure connection/i.test(text))
@@ -236,40 +253,73 @@
           return {status:r.status,text};
         }catch(e){
           err=e;
-          // No retry on network/timeout: that is what hung v4.9.93.
-          if(!/^http (429|503)$/.test(String(e&&e.message||e)))throw e;
+          const msg=String(e&&e.message||e);
+          const retryable=/timeout|timed out|abort|network|failed to fetch|load failed|http (429|503)/i.test(msg);
+          if(!retryable||attempt>=timeouts.length-1)throw e;
+          await sleep(1500*(attempt+1));if(onRetry)onRetry();
         }
       }
       throw err;
     };
-    let lastCwJobId='';
+    let cwJobSeq=0;
     const runCwJob=async job=>{
+      const seq=++cwJobSeq;           // a newer job supersedes this one
+      const alive=()=>seq===cwJobSeq;
       const names=(job.names||[]).slice(0,60);
       const found=new Map();
-      let done=0,failed=0,lastErr='',truncated=false,stoppedEarly=false,netStreak=0;
-      const publish=finished=>gmSet('rt-cw-result',JSON.stringify({
-        id:job.id,done,total:names.length,failed,lastErr,truncated,
-        stoppedEarly,finished:!!finished,videos:[...found.values()]}));
+      let checked=0,failedFinal=0,lastErr='',truncated=false,stoppedEarly=false,netStreak=0;
+      const queue=[...names],retryQueue=[],finalQueue=[];
+      let current=null; // in-flight name still counts as remaining
+      const remainingList=()=>[...(current?[current]:[]),...queue,...retryQueue,...finalQueue];
+      const publish=finished=>{if(!alive())return;gmSet('rt-cw-result',JSON.stringify({
+        id:job.id,done:checked,total:names.length,failed:failedFinal,
+        retryPending:retryQueue.length+finalQueue.length,
+        remaining:remainingList(),lastErr,truncated,
+        stoppedEarly,finished:!!finished,activity:Date.now(),
+        videos:[...found.values()]}));};
       publish(false);
-      for(const name of names){
-        if(done)await sleep(900);
+      let started=false;
+      const attemptName=async(name,isFinal)=>{
+        current=name;
+        if(started)await sleep(isFinal?1500:900);
+        started=true;
         try{
-          const got=await cwCheckName(name,cwFetchSameOrigin);
-          netStreak=0;
+          const got=await cwCheckName(name,url=>cwFetchSameOrigin(url,()=>publish(false)));
+          netStreak=0;checked++;
           if(got.truncated)truncated=true;
           if(cwMergeVideos(got.videos||[],found,name,CW_MAX_TOTAL))truncated=true;
         }catch(e){
-          failed++;lastErr=String(e&&e.message||e);
-          if(/network|timeout|abort|failed to fetch|load failed/i.test(lastErr))netStreak++;
+          lastErr=String(e&&e.message||e);
+          if(/network|timeout|timed out|abort|failed to fetch|load failed/i.test(lastErr))netStreak++;
           else netStreak=0;
+          // Failed names get one last pass at the end of the run;
+          // a security block is final at once, never hammered.
+          if(!isFinal&&!/security|http 403/i.test(lastErr))retryQueue.push(name);
+          else{checked++;failedFinal++;}
         }
-        done++;publish(false);
-        // Site not answering at all: stop early instead of grinding
-        // through every name, keeping whatever was found.
-        if(netStreak>=3&&!found.size){stoppedEarly=true;break;}
+        current=null;
+        publish(false);
+      };
+      while(queue.length){
+        if(!alive())return;
+        await attemptName(queue.shift(),false);
+        // Site not answering at all (after retries): stop early
+        // instead of grinding through every name, keeping whatever
+        // was found; the rest stays explicitly remaining.
+        if(netStreak>=3&&!found.size&&!job.hadFound){stoppedEarly=true;break;}
+      }
+      if(!stoppedEarly&&retryQueue.length){
+        finalQueue.push(...retryQueue.splice(0));
+        publish(false);
+        while(finalQueue.length){
+          if(!alive())return;
+          await attemptName(finalQueue.shift(),true);
+        }
       }
       publish(true);
     };
+    // CW-WORKER-END
+    let lastCwJobId='';
     setInterval(()=>{
       gmSet('rt-cw-heartbeat',String(Date.now()));
       try{
@@ -1054,24 +1104,47 @@
         return {debug:all.filter(c=>c.heading).map(c=>c.name+':'+c.distance).join(','),names:picked.map(c=>c.name),thumbs:Object.fromEntries(picked.filter(c=>c.thumb).map(c=>[normName(c.name),c.thumb])),total:all.length,
           excluded:all.length-picked.length,anchor:anchor.name};
       };
-      let panel=null;
+      // Both panels together (Mostafa 2026-12-29): collect (yellow)
+      // and videos (cyan) open side by side, each works and closes
+      // independently; opening one never cancels the other, and an
+      // outside click never closes a panel that is still running.
+      let collectPanel=null,cwPanel=null;
+      let collectActive=false,cwActive=false;
+      const rtLayoutPanels=()=>{
+        const both=collectPanel&&collectPanel.isConnected&&cwPanel&&cwPanel.isConnected;
+        if(collectPanel&&collectPanel.isConnected){
+          collectPanel.style.right='10px';collectPanel.style.left='auto';
+          collectPanel.style.width=both?'calc(50vw - 15px)':'min(640px,96vw)';}
+        if(cwPanel&&cwPanel.isConnected){
+          if(both){cwPanel.style.left='10px';cwPanel.style.right='auto';
+            cwPanel.style.width='calc(50vw - 15px)';}
+          else{cwPanel.style.left='auto';cwPanel.style.right='10px';
+            cwPanel.style.width='min(880px,96vw)';}}
+      };
+      const rtOutsidePanels=e=>{
+        const t=e.target;
+        if(collectPanel&&collectPanel.contains(t))return false;
+        if(cwPanel&&cwPanel.contains(t))return false;
+        if(t&&t.closest&&t.closest('#rt-collect-all,#rt-camwhores-search'))return false;
+        return true;
+      };
       const collect=async btn=>{
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
         btn.disabled=true;btn.textContent='بيجمع… 0/'+names.length;
-        if(panel)panel.remove();
-        panel=document.createElement('div');
-        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        if(collectPanel)collectPanel.remove();
+        collectPanel=document.createElement('div');collectPanel.id='rt-panel-collect';collectActive=true;
+        collectPanel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
         const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
-        close.onclick=()=>panel.remove();head.append(title,close);panel.appendChild(head);
-        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');panel.appendChild(prog);
-        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
-        const grid=document.createElement('div');panel.appendChild(grid);
-        const empty=document.createElement('div');empty.textContent='لسه بندوّر…';panel.appendChild(empty);
-        document.body.appendChild(panel);
+        close.onclick=()=>{collectActive=false;collectPanel.remove();rtLayoutPanels();};head.append(title,close);collectPanel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء (القريب والبعيد): '+names.join('، ')+(picked.excluded?' — استبعدنا '+picked.excluded+' نتيجة male/trans/trap أو مخفية':'');collectPanel.appendChild(prog);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';collectPanel.appendChild(ph);
+        const grid=document.createElement('div');collectPanel.appendChild(grid);
+        const empty=document.createElement('div');empty.textContent='لسه بندوّر…';collectPanel.appendChild(empty);
+        document.body.appendChild(collectPanel);rtLayoutPanels();
         const cardEls=new Map();
         const visibleCount=()=>[...performers.values()].filter(p=>p.existing||p.videoCount>0).length;
         const renderCard=p=>{
@@ -1169,14 +1242,17 @@
           .forEach(p=>{renderCard(p);const el=cardEls.get(normName(p.name));if(el)grid.appendChild(el);});
         seedEls.forEach(el=>grid.appendChild(el));
         prog.textContent='خلص: '+visibleCount()+' حساب موجود في الموقع من '+names.length+' اسم'+(failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
-        if(!visibleCount()){empty.textContent=failed?'البحث في الموقع اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات موجودة في الموقع للأسماء دي.';panel.appendChild(empty);}
-        btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
+        if(!visibleCount()){empty.textContent=failed?'البحث في الموقع اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش حسابات موجودة في الموقع للأسماء دي.';collectPanel.appendChild(empty);}
+        collectActive=false;btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
       };
 
       // CamWhores videos: names go to the background worker tab on
       // camwhores.tv (same-origin fetch there); this panel only
       // renders the videos it returns. See CW block at the top.
-      const expandResults=async()=>{
+      let expandPromise=null;
+      const expandResults=()=>{
+        if(expandPromise)return expandPromise; // both buttons share one expansion
+        expandPromise=(async()=>{
         if(/^\/models\//.test(location.pathname)&&!location.hash){const first=[...document.querySelectorAll('a,img,div')].find(e=>e.getClientRects().length&&e.querySelector&&e.querySelector('img'));if(first)first.click();location.hash='1';await new Promise(r=>setTimeout(r,2500));}
         // Expand Show more so the search covers extra results too.
         for(let i=0;i<10;i++){
@@ -1185,33 +1261,39 @@
           more.click();
           await new Promise(r=>setTimeout(r,900));
         }
+        })().finally(()=>{expandPromise=null;});
+        return expandPromise;
       };
       const cwSearchInPage=async btn=>{
         if(btn.disabled)return;
-        const other=document.getElementById('rt-collect-all');
-        if(other&&other.disabled)return;
         btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
         await expandResults();
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){btn.disabled=false;btn.textContent='ابحث في CamWhores';
           status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
-        if(panel)panel.remove();
-        panel=document.createElement('div');
-        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(880px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #38bdf8;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        if(cwPanel)cwPanel.remove();
+        cwPanel=document.createElement('div');cwPanel.id='rt-panel-cw';cwActive=true;
+        cwPanel.style.cssText='position:fixed;top:10px;right:10px;width:min(880px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #38bdf8;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
         const title=document.createElement('b');title.textContent='فيديوهاتها على CamWhores v'+RT_VERSION;title.style.color='#38bdf8';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
-        head.append(title,close);panel.appendChild(head);
-        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');panel.appendChild(prog);
-        const capNote=document.createElement('div');capNote.style.cssText='display:none;margin-top:6px;color:#fbbf24;font-size:12px';panel.appendChild(capNote);
-        const ph=document.createElement('h3');ph.textContent='الفيديوهات';ph.style.cssText='color:#38bdf8;margin:14px 0 6px';panel.appendChild(ph);
-        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px';panel.appendChild(grid);
-        document.body.appendChild(panel);
+        head.append(title,close);cwPanel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');cwPanel.appendChild(prog);
+        const capNote=document.createElement('div');capNote.style.cssText='display:none;margin-top:6px;color:#fbbf24;font-size:12px';cwPanel.appendChild(capNote);
+        const ph=document.createElement('h3');ph.textContent='الفيديوهات';ph.style.cssText='color:#38bdf8;margin:14px 0 6px';cwPanel.appendChild(ph);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px';cwPanel.appendChild(grid);
+        const resumeBtn=document.createElement('button');resumeBtn.type='button';resumeBtn.textContent='كمّل الباقي';
+        resumeBtn.style.cssText='display:none;margin-top:10px;background:#38bdf8;color:#082f49;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
+        cwPanel.appendChild(resumeBtn);
+        document.body.appendChild(cwPanel);rtLayoutPanels();
         let stopped=false;
         const finishBtn=()=>{btn.disabled=false;btn.textContent='ابحث في CamWhores';};
-        const closePanel=()=>{stopped=true;panel.remove();document.removeEventListener('mousedown',outsideClose,true);finishBtn();};
-        const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
+        const closePanel=()=>{stopped=true;cwActive=false;
+          try{window.__rtGM&&window.__rtGM.set('rt-cw-job',JSON.stringify({id:'cwcancel'+Date.now(),names:[],ts:Date.now()}));}catch(e){}
+          cwPanel.remove();rtLayoutPanels();closeWorker();
+          document.removeEventListener('mousedown',outsideClose,true);finishBtn();};
+        const outsideClose=e=>{if(!cwActive&&cwPanel.isConnected&&rtOutsidePanels(e))closePanel();};
         document.addEventListener('mousedown',outsideClose,true);
         close.onclick=closePanel;
         const found=new Map();let truncated=false;
@@ -1236,90 +1318,136 @@
         prog.textContent='بيفتح الموقع في تاب خلفي ويدوّر بكل الأسماء: '+names.join('، ');
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
-        const jobId='cwjob'+Date.now();
         let workerViaBridge=false;
-        if(Date.now()-Number(gmGet('rt-cw-heartbeat')||0)>6000){
-          try{window.postMessage({__rtOpenTab:1,url:CW_ORIGIN+'/'},'*');workerViaBridge=true;}catch(e){}
-        }
+        const openWorker=()=>{
+          if(Date.now()-Number(gmGet('rt-cw-heartbeat')||0)>6000){
+            try{window.postMessage({__rtOpenTab:1,url:CW_ORIGIN+'/'},'*');workerViaBridge=true;}catch(e){}
+          }
+        };
         const closeWorker=()=>{if(workerViaBridge){try{window.postMessage({__rtCloseTab:1},'*');}catch(e){}workerViaBridge=false;}};
-        gmSet('rt-cw-result','');
-        gmSet('rt-cw-job',JSON.stringify({id:jobId,names,ts:Date.now()}));
-        let done=0,failed=0,lastErr='',stoppedEarly=false,finished=false;
-        let lastProgress=Date.now(),lastDone=-1,workerSeen=false;
-        const startedAt=Date.now();
-        while(!stopped&&!finished){
-          await sleep(700);
-          if(stopped)break;
-          if(Date.now()-Number(gmGet('rt-cw-heartbeat')||0)<6000)workerSeen=true;
-          let res=null;try{res=JSON.parse(gmGet('rt-cw-result')||'null');}catch(e){}
-          if(res&&res.id===jobId){
-            workerSeen=true;
-            done=res.done||0;failed=res.failed||0;lastErr=res.lastErr||'';
-            truncated=!!res.truncated;stoppedEarly=!!res.stoppedEarly;
-            for(const v of res.videos||[]){
-              if(found.has(v.id))continue;
-              if(found.size>=CW_MAX_TOTAL){truncated=true;break;}
-              found.set(v.id,v);renderCard(v);
+        // Checked + remaining always equals the total; «خلص» only
+        // when nothing remains (Mostafa 2026-12-29: a run stopped
+        // at 5/13 names still said done).
+        let checkedBase=0,failedBase=0,lastErr='',remaining=[...names],autoResumes=0;
+        const counterText=(retryPending,failedFinal)=>
+          'اتفحص '+checkedBase+'/'+names.length+' اسم — لقينا '+found.size+' فيديو على CamWhores'+
+          (retryPending?' — فشل هيتعاد '+retryPending:'')+
+          (failedFinal?' — فشل نهائي '+failedFinal+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+        const runOnce=async jobNames=>{
+          openWorker();
+          const jobId='cwjob'+Date.now()+'-'+autoResumes;
+          gmSet('rt-cw-result','');
+          gmSet('rt-cw-job',JSON.stringify({id:jobId,names:jobNames,hadFound:found.size>0,ts:Date.now()}));
+          const baseAtStart=checkedBase,failedAtStart=failedBase;
+          let lastProgress=Date.now(),lastDone=-1,lastActivity=0,workerSeen=false,early=false;
+          const startedAt=Date.now();
+          while(!stopped){
+            await sleep(700);
+            if(stopped)return 'stopped';
+            if(Date.now()-Number(gmGet('rt-cw-heartbeat')||0)<6000)workerSeen=true;
+            let res=null;try{res=JSON.parse(gmGet('rt-cw-result')||'null');}catch(e){}
+            if(res&&res.id===jobId){
+              workerSeen=true;
+              checkedBase=baseAtStart+(res.done||0);
+              failedBase=failedAtStart+(res.failed||0);
+              lastErr=res.lastErr||lastErr;
+              truncated=truncated||!!res.truncated;
+              early=!!res.stoppedEarly;
+              remaining=Array.isArray(res.remaining)?res.remaining:
+                jobNames.slice(res.done||0);
+              for(const v of res.videos||[]){
+                if(found.has(v.id))continue;
+                if(found.size>=CW_MAX_TOTAL){truncated=true;break;}
+                found.set(v.id,v);renderCard(v);
+              }
+              showCap();
+              if((res.done||0)!==lastDone||(res.activity||0)!==lastActivity){
+                lastDone=res.done||0;lastActivity=res.activity||0;lastProgress=Date.now();}
+              btn.textContent='بيبحث في CamWhores… '+checkedBase+'/'+names.length;
+              prog.textContent=counterText(res.retryPending||0,failedBase);
+              if(res.finished)return early?'early':'finished';
             }
+            // Worker never appeared, or stopped reporting: restart
+            // it and resume the remaining names instead of ending
+            // the run short.
+            if(!workerSeen&&Date.now()-startedAt>20000){
+              lastErr=lastErr||'worker tab did not start';return 'stalled';
+            }
+            if(workerSeen&&Date.now()-lastProgress>60000){
+              lastErr=lastErr||'no progress for 60s';return 'stalled';
+            }
+          }
+          return 'stopped';
+        };
+        const runFlow=async()=>{
+          cwActive=true;resumeBtn.style.display='none';
+          btn.disabled=true;
+          while(!stopped){
+            const outcome=await runOnce(remaining);
+            if(stopped||outcome==='stopped')return;
+            const decision=cwResumeDecision(remaining.length,outcome==='early',autoResumes);
+            if(decision==='done'){
+              prog.textContent='خلص: '+found.size+' فيديو على CamWhores من '+
+                checkedBase+'/'+names.length+' اسم'+
+                (failedBase?' — فشل نهائي '+failedBase+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
+              showCap();
+              if(!found.size&&!grid.querySelector('.rt-cw-empty')){
+                const d=document.createElement('div');d.className='rt-cw-empty';
+                d.textContent=failedBase?'البحث اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش فيديوهات على CamWhores للأسماء دي.';
+                grid.appendChild(d);}
+              break;
+            }
+            if(decision==='auto-resume'){
+              autoResumes++;
+              prog.textContent='التقدم وقف، بنعيد تشغيل تاب الشغل ونكمّل الباقي ('+
+                remaining.length+' اسم)… — '+counterText(0,failedBase);
+              await sleep(1000);
+              continue;
+            }
+            // Early stop or auto-resumes exhausted: explicit stopped
+            // state with the remaining count and a resume button
+            // that retries only the remaining names.
+            prog.textContent='وقفنا: '+counterText(0,failedBase)+
+              ' — لسه ما اتفحصش '+remaining.length+' اسم'+
+              (lastErr?' (آخر خطأ: '+lastErr+')':'');
             showCap();
-            if(done!==lastDone){lastDone=done;lastProgress=Date.now();}
-            btn.textContent='بيبحث في CamWhores… '+done+'/'+names.length;
-            prog.textContent='اتفحص '+done+'/'+names.length+' اسم — لقينا '+found.size+' فيديو على CamWhores'+
-              (failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
-            if(res.finished)finished=true;
+            resumeBtn.style.display='inline-block';
+            break;
           }
-          // Worker never appeared, or stopped reporting: say so and
-          // stop instead of hanging like v4.9.93 did.
-          if(!workerSeen&&Date.now()-startedAt>20000){
-            failed=failed||1;lastErr=lastErr||'worker tab did not start';break;
-          }
-          if(workerSeen&&Date.now()-lastProgress>60000){
-            failed=failed||1;lastErr=lastErr||'no progress for 60s';break;
-          }
-        }
-        closeWorker();
-        if(stopped)return;
-        prog.textContent=(stoppedEarly?'وقفنا بدري، الموقع مش بيرد: ':'خلص: ')+
-          found.size+' فيديو على CamWhores من '+done+'/'+names.length+' اسم'+
-          (failed?' — فشل '+failed+' طلب'+(lastErr?' (آخر خطأ: '+lastErr+')':''):'');
-        showCap();
-        if(!found.size){const d=document.createElement('div');
-          d.textContent=failed?'البحث اتحجب، ما قدرناش نتحقق من الأسماء.':'ما لقيناش فيديوهات على CamWhores للأسماء دي.';
-          grid.appendChild(d);}
-        document.removeEventListener('mousedown',outsideClose,true);
-        finishBtn();
+          cwActive=false;closeWorker();finishBtn();
+        };
+        resumeBtn.onclick=()=>{autoResumes=0;runFlow();};
+        runFlow();
       };
 
       const collectInPage=async btn=>{
         if(btn.disabled)return;
-        const cwBtn=document.getElementById('rt-camwhores-search');
-        if(cwBtn&&cwBtn.disabled)return;
         btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
         await expandResults();
         const picked=resultCandidates();
         const names=picked.names;
         if(!names.length){collect(btn);return;}
-        if(panel)panel.remove();
-        panel=document.createElement('div');
-        panel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        if(collectPanel)collectPanel.remove();
+        collectPanel=document.createElement('div');collectPanel.id='rt-panel-collect';collectActive=true;
+        collectPanel.style.cssText='position:fixed;top:10px;right:10px;width:min(640px,96vw);max-height:96vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #ffb300;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
         const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
         const title=document.createElement('b');title.textContent='كل أسمائها وحساباتها v'+RT_VERSION;title.style.color='#ffb300';
         const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
-        head.append(title,close);panel.appendChild(head);
-        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');panel.appendChild(prog);
-        const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#ffb300;display:none';panel.appendChild(note);
+        head.append(title,close);collectPanel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent='بدوّر بكل الأسماء: '+names.join('، ');collectPanel.appendChild(prog);
+        const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#ffb300;display:none';collectPanel.appendChild(note);
         const openBtn=document.createElement('button');openBtn.type='button';openBtn.textContent='افتح تاب الموقع عشان يبحث';
         openBtn.style.cssText='display:none;margin-top:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
         openBtn.onclick=()=>{window.open(ORIGIN+'/','_blank');note.textContent='سيب تاب الموقع مفتوح وارجع هنا، النتائج هتظهر في الكارت ده.';openBtn.style.display='none';};
-        panel.appendChild(openBtn);
+        collectPanel.appendChild(openBtn);
         const verifyBtn=document.createElement('button');verifyBtn.type='button';verifyBtn.textContent='افتح تاب الموقع وحل التحقق';
         verifyBtn.style.cssText='display:none;margin-top:8px;margin-inline-end:8px;background:#ffb300;color:#111;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
         const resumeBtn=document.createElement('button');resumeBtn.type='button';resumeBtn.textContent='كمّل';
         resumeBtn.style.cssText='display:none;margin-top:8px;background:#38bdf8;color:#082f49;border:0;border-radius:8px;padding:10px 14px;font:700 14px system-ui;cursor:pointer';
-        panel.append(verifyBtn,resumeBtn);
-        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';panel.appendChild(ph);
-        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';panel.appendChild(grid);
-        document.body.appendChild(panel);
+        collectPanel.append(verifyBtn,resumeBtn);
+        const ph=document.createElement('h3');ph.textContent='الحسابات';ph.style.cssText='color:#ffb300;margin:14px 0 6px';collectPanel.appendChild(ph);
+        const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px';collectPanel.appendChild(grid);
+        document.body.appendChild(collectPanel);rtLayoutPanels();
         const gmSet=(k,v)=>{try{window.__rtGM&&window.__rtGM.set(k,v);}catch(e){}};
         const gmGet=k=>{try{return window.__rtGM&&window.__rtGM.get(k);}catch(e){return null;}};
         const id='job'+Date.now();
@@ -1335,8 +1463,8 @@
         const rowsMap=new Map();
         let checkedTotal=0,missingTotal=0,attempts=0,timer=null;
         let pendingUnchecked=[],pendingCounts=[];
-        const closePanel=()=>{stopped=true;if(timer)clearInterval(timer);panel.remove();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
-        const outsideClose=e=>{if(panel.isConnected&&!panel.contains(e.target)&&e.target!==btn)closePanel();};
+        const closePanel=()=>{stopped=true;collectActive=false;if(timer)clearInterval(timer);collectPanel.remove();rtLayoutPanels();document.removeEventListener('mousedown',outsideClose,true);closeWorker();btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';};
+        const outsideClose=e=>{if(!collectActive&&collectPanel.isConnected&&rtOutsidePanels(e))closePanel();};
         document.addEventListener('mousedown',outsideClose,true);
         close.onclick=closePanel;
         const renderRow=rec=>{
@@ -1390,7 +1518,7 @@
             if(res.finished&&!left&&!pend){
               prog.textContent='خلص: '+summary(0,0);
               note.style.display='none';verifyBtn.style.display='none';resumeBtn.style.display='none';
-              closeWorker();
+              closeWorker();collectActive=false;
               if(!rowsMap.size){const d=document.createElement('div');d.textContent='ما لقيناش حسابات موجودة في الموقع للأسماء دي.';grid.appendChild(d);}
               btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
               return;
@@ -1405,7 +1533,7 @@
             }else{
               note.textContent='جرّبنا الاستكمال '+RT_MAX_RESUME+' مرات والموقع لسه بيحجب. اللي فوق ده اللي اتفحص فعلًا، والباقي لسه ما اتفحصش.';
               note.style.display='block';verifyBtn.style.display='none';resumeBtn.style.display='none';
-              closeWorker();
+              closeWorker();collectActive=false;
               btn.disabled=false;btn.textContent='اجمع كل أسمائها وحساباتها';
             }
           },700);
