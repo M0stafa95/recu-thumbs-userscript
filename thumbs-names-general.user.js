@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.96
+// @version      4.9.97
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,7 +24,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.96';
+  const RT_VERSION='4.9.97';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
@@ -99,7 +99,6 @@
       const attrs=m[1],url=cwAbs(m[2]),id=m[3],inner=m[4];
       const modelM=inner.match(/\/models\/([^/?#"']+)/);
       let modelSlug='';if(modelM){try{modelSlug=decodeURIComponent(modelM[1]);}catch(e){modelSlug=modelM[1];}}
-      if(modelSlug&&!cwClose(modelSlug,expectedSlug||name))continue; // another model's video
       const titleAttr=(attrs.match(/\btitle=["']([^"']+)["']/i)||[])[1]||'';
       const titleTag=(inner.match(/<(?:strong|span|div)[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)<\/(?:strong|span|div)>/i)||[])[1]||'';
       const alt=(inner.match(/<img[^>]+alt=["']([^"']+)["']/i)||[])[1]||'';
@@ -107,11 +106,17 @@
       let title=cwText(titleTag)||cwText(titleAttr)||cwText(alt);
       if(!title||/^\d{1,2}:\d{2}(:\d{2})?$/.test(title))
         title=cwText(slugTitle.replace(/[-_]+/g,' '));
-      if(requireMatch&&!modelSlug){
-        const nn=cwNorm(name);
-        const hay=cwNorm(title+' '+slugTitle);
-        if(nn.length<4||!hay.includes(nn))continue; // not provably hers
-      }
+      // Her name in the title/slug is proof enough (Mostafa
+      // 2026-12-29: ameliaisme/Amelie7 showed zero panel videos
+      // while site search listed theirs; their cards link to a
+      // variant model slug, and dropping on that link alone lost
+      // every video). A variant model link only rejects a card
+      // whose title does not carry her name either, so the promo
+      // row and other models' videos stay out.
+      const nn=cwNorm(name);
+      const nameInTitle=nn.length>=4&&cwNorm(title+' '+slugTitle).includes(nn);
+      if(modelSlug&&!cwClose(modelSlug,expectedSlug||name)&&!nameInTitle)continue; // another model's video
+      if(requireMatch&&!modelSlug&&!nameInTitle)continue; // not provably hers
       const imgUrls=[];
       for(const im of inner.matchAll(/<img\b([^>]*)>/gi)){
         for(const attr of ['data-original','data-src','data-lazy','src']){
