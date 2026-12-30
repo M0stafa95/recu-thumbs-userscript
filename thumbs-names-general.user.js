@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.99
+// @version      4.9.100
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,7 +24,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.99';
+  const RT_VERSION='4.9.100';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
@@ -1113,7 +1113,7 @@
       // and videos (cyan) open side by side, each works and closes
       // independently; opening one never cancels the other, and an
       // outside click never closes a panel that is still running.
-      let collectPanel=null,cwPanel=null;
+      let collectPanel=null,cwPanel=null,yandexPanel=null;
       let collectActive=false,cwActive=false;
       const rtLayoutPanels=()=>{
         const both=collectPanel&&collectPanel.isConnected&&cwPanel&&cwPanel.isConnected;
@@ -1130,7 +1130,8 @@
         const t=e.target;
         if(collectPanel&&collectPanel.contains(t))return false;
         if(cwPanel&&cwPanel.contains(t))return false;
-        if(t&&t.closest&&t.closest('#rt-collect-all,#rt-camwhores-search'))return false;
+        if(yandexPanel&&yandexPanel.contains(t))return false;
+        if(t&&t.closest&&t.closest('#rt-collect-all,#rt-camwhores-search,#rt-yandex-search'))return false;
         return true;
       };
       const collect=async btn=>{
@@ -1425,6 +1426,37 @@
         runFlow();
       };
 
+      // Yandex search (Mostafa 2026-12-30): same result names as the
+      // other two buttons; panel lists each name, clicking a name opens
+      // one Yandex tab for "<name> webcam porn". No tabs open by itself.
+      const yandexUrl=name=>'https://yandex.com/search/?text='+encodeURIComponent(name+' webcam porn');
+      const yandexSearchInPage=async btn=>{
+        if(btn.disabled)return;
+        btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
+        await expandResults();
+        const picked=resultCandidates();
+        const names=picked.names;
+        btn.disabled=false;btn.textContent='ابحث في ياندكس';
+        if(!names.length){status('مفيش نتائج مطابقة للفلتر — استبعدنا '+picked.excluded+' من '+picked.total);return;}
+        if(yandexPanel)yandexPanel.remove();
+        yandexPanel=document.createElement('div');yandexPanel.id='rt-panel-yandex';
+        yandexPanel.style.cssText='position:fixed;right:10px;bottom:184px;width:min(420px,96vw);max-height:70vh;overflow-y:auto;z-index:2147483646;background:#0d0d0d;border:1px solid #fc3f1d;border-radius:10px;padding:16px;box-sizing:border-box;color:#eee;font:14px system-ui;box-shadow:0 10px 35px rgba(0,0,0,.85)';
+        const head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px';
+        const title=document.createElement('b');title.textContent='بحث ياندكس v'+RT_VERSION;title.style.color='#fc3f1d';
+        const close=document.createElement('button');close.textContent='✕';close.style.cssText='margin-inline-start:auto;background:none;border:0;color:#eee;cursor:pointer;font-size:16px';
+        close.onclick=()=>{yandexPanel.remove();yandexPanel=null;};
+        head.append(title,close);yandexPanel.appendChild(head);
+        const prog=document.createElement('div');prog.textContent=names.length+' اسم — دوس الاسم يفتح بحثه في ياندكس';yandexPanel.appendChild(prog);
+        const list=document.createElement('div');list.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
+        names.forEach(name=>{
+          const a=document.createElement('a');a.textContent=name;a.href=yandexUrl(name);
+          a.target='_blank';a.rel='noopener noreferrer';
+          a.style.cssText='direction:ltr;background:#1a1a1a;border:1px solid #fc3f1d;border-radius:8px;padding:8px 12px;color:#eee;text-decoration:none;font-size:14px';
+          list.appendChild(a);
+        });
+        yandexPanel.appendChild(list);
+        document.body.appendChild(yandexPanel);
+      };
       const collectInPage=async btn=>{
         if(btn.disabled)return;
         btn.disabled=true;btn.textContent='بيفتح باقي النتائج…';
@@ -1569,6 +1601,12 @@
           btn.textContent='ابحث في CamWhores';
           btn.style.cssText='position:fixed;right:16px;bottom:72px;z-index:2147483647;background:#38bdf8;color:#082f49;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
           btn.onclick=()=>cwSearchInPage(btn);document.body.appendChild(btn);
+        }
+        if(!document.getElementById('rt-yandex-search')){
+          const btn=document.createElement('button');btn.id='rt-yandex-search';btn.type='button';
+          btn.textContent='ابحث في ياندكس';
+          btn.style.cssText='position:fixed;right:16px;bottom:128px;z-index:2147483647;background:#fc3f1d;color:#fff;border:0;border-radius:8px;padding:12px 16px;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.6)';
+          btn.onclick=()=>yandexSearchInPage(btn);document.body.appendChild(btn);
         }
       };
       if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
