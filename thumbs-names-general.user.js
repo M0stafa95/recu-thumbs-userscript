@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.100
+// @version      4.9.101
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,7 +24,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.100';
+  const RT_VERSION='4.9.101';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
@@ -1736,7 +1736,7 @@
     const performer=()=>{const a=location.pathname.replace(/^\/+|\/+$/g,'').split('/');if(a[0]==='performer'&&a[1])return decodeURIComponent(a[1]);if(a[1]==='video'&&a[0])return decodeURIComponent(a[0]);if(a[0]&&/^(latest|views|likes|bookmarked|bookmarks|recent|videos)$/i.test(a[1]||'')&&!/^(performer|performers|search|login|similar)$/i.test(a[0]))return decodeURIComponent(a[0]);return'';};
     const fmt=sec=>{if(!Number.isFinite(sec)||sec<=0)return'';sec=Math.floor(sec);return[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(v=>String(v).padStart(2,'0')).join(':');};
     const duration=()=>{const v=document.querySelector('video,iframe')||document.querySelector('h1');if(v&&Number.isFinite(v.duration)&&v.duration>0)return fmt(v.duration);for(const el of document.querySelectorAll('span,div,li,p,time')){if(el.children.length>2)continue;const t=(el.textContent||'').trim();const m=t.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);if(m){const n=String(m[1]||0).padStart(2,'0')+':'+m[2].padStart(2,'0')+':'+m[3];if(n!=='00:00:00')return n;}}return'';};
-    const toast=msg=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',2500);};
+    const toast=(msg,ms)=>{let t=document.getElementById('recu-actions-toast');if(!t){t=document.createElement('div');t.id='recu-actions-toast';t.style.cssText='position:fixed;right:24px;bottom:150px;z-index:2147483647;padding:8px 14px;border-radius:8px;background:#111;color:#22c55e;border:1px solid #22c55e;font:600 13px system-ui;max-width:min(440px,90vw);line-height:1.5;opacity:0;transition:opacity .16s;pointer-events:none';document.body.appendChild(t);}t.textContent=msg;t.style.opacity='1';clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity='0',ms||2500);};
     const exactTitle=()=>{const m=document.querySelector('meta[property="og:title"]');const t=(m&&m.content||'').trim();if(t)return t;const h=document.querySelector('h1');return ((h&&h.textContent)||document.title||'').trim().replace(/\s+/g,' ');};
     const parseTime=s=>{s=String(s||'').trim();if(!s)return null;const m=s.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);if(!m)return null;if(+m[2]>59||+m[3]>59)return null;return (+m[1])*3600+(+m[2])*60+(+m[3]);};const maskTime=v=>{let d=String(v||'').replace(/\D/g,'').replace(/^0+(?=\d)/,'');if(!d)return '';d=d.slice(-6).padStart(6,'0');return d.slice(0,2)+':'+d.slice(2,4)+':'+d.slice(4,6);};const normalizeTime=v=>{const m=String(v||'').match(/^(\d{2}):(\d{2}):(\d{2})$/);if(!m)return v;let t=Math.min(359999,(+m[1])*3600+(+m[2])*60+(+m[3]));return[Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,'0')).join(':');};const isEndWord=v=>/^end$/i.test(String(v||'').trim());const resolveEnd=(v,dur)=>isEndWord(v)?(dur>0?Math.floor(dur):null):parseTime(v);
     function openPanel(){
@@ -1942,9 +1942,10 @@
             onerror:()=>res('app-unreachable'),ontimeout:()=>res('app-timeout')});}catch(e){res('gm-throw');}});}
         else thumbReason=thumbUrl?('no-data:'+((window.__rpThumbDiag||[]).slice(-2).join(',')||'unknown')):'no-thumb-found';
         if(thumbReason)try{console.info('[RecuDown thumb] send fallback failed:',thumbReason);}catch(e){}
-        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(exactTitle())+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
+        const addedTitle=exactTitle();
+        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(addedTitle)+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
-        close();toast('Sent to RecuDownloader!'+(thumbReason?' · الصورة: '+thumbReason:''));
+        close();toast('✓ اتضاف: '+addedTitle+(thumbReason?' · الصورة: '+thumbReason:''),4500);
       };
       render();
     }
