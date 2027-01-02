@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Thumbs + Names (General)
 // @namespace    mostafa.thumbs-names
-// @version      4.9.101
+// @version      4.9.102
 // @description  Buttons + performer cards: RecuDown panel (docks), Similar, Last Recent, Camera; performers index cards (most-viewed thumb, Female+Couple filter).
 // @match        *://*/*
 // @match        file:///*
@@ -24,7 +24,7 @@
 
 (function () {
   'use strict';
-  const RT_VERSION='4.9.101';
+  const RT_VERSION='4.9.102';
   const IS_CAMGIRL = /(^|\.)camgirlfinder\.net$/i.test(location.hostname);
   const IS_RECU = /(^|\.)(recu\.me|recutrans\.me)$/i.test(location.hostname);
   const IS_CAMWH = /(^|\.)camwhores\.tv$/i.test(location.hostname);
@@ -1943,9 +1943,10 @@
         else thumbReason=thumbUrl?('no-data:'+((window.__rpThumbDiag||[]).slice(-2).join(',')||'unknown')):'no-thumb-found';
         if(thumbReason)try{console.info('[RecuDown thumb] send fallback failed:',thumbReason);}catch(e){}
         const addedTitle=exactTitle();
-        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(addedTitle)+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec);
+        const groupClips=(mode==='multi'&&spec.startsWith('multi:'))?spec.slice(6).split(',').filter(Boolean).length:0;
+        a.href='recudown://add?url='+encodeURIComponent(location.href)+(d?'&total='+encodeURIComponent(d):'')+'&title='+encodeURIComponent(addedTitle)+(thumbUrl?'&thumb='+encodeURIComponent(thumbUrl):'')+'&spec='+encodeURIComponent(spec)+(groupClips>1?'&group=1':'');
         a.style.display='none';document.body.appendChild(a);a.click();a.remove();
-        close();toast('✓ اتضاف: '+addedTitle+(thumbReason?' · الصورة: '+thumbReason:''),4500);
+        close();toast((groupClips>1?('✓ اتضافت مجموعة '+groupClips+' مقاطع: '+addedTitle):('✓ اتضاف: '+addedTitle))+(thumbReason?' · الصورة: '+thumbReason:''),4500);
       };
       render();
     }
